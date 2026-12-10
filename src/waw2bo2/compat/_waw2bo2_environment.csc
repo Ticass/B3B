@@ -190,13 +190,19 @@ waw_getlightintensity()
     return sqrt( self getlightintensity() );
 }
 
-// T6 client scripts have no volumetric fog; the server applies the map's
-// client fog moments (gscport client_fog_monitors). WaW passes 8 arguments,
-// BO1 8 or 18 (CScr_SetVolFog, BO1 SP 0x00895340 in the bo1-zombies decomp's
-// cg_scr_sp_client.cpp: colour scale, sun colour, direction and angles, then
-// transition and max opacity).
+// WaW passes 8 arguments, BO1 8 or 18 (CScr_SetVolFog, BlackOps.exe sub_895340:
+// colour scale, sun colour, direction and angles, then transition and max
+// opacity, all stored as given for local client 0 by sub_6ED370). T6's client
+// setclientvolumetricfog (t6zm sub_7CC420) reads the same 18 the same way and
+// switchtoclientvolumetricfog draws them; it has no transition, so the fog
+// changes at once. The 8-argument form stays with the server, which applies
+// the map's client fog moments (gscport client_fog_monitors).
 waw_client_setvolfog( start, halfway, halfheight, baseheight, r, g, b, scale_or_transition, sun_r, sun_g, sun_b, sun_dir_x, sun_dir_y, sun_dir_z, sun_start_angle, sun_end_angle, transition, max_opacity )
 {
+    if ( !isdefined( max_opacity ) )
+        return;
+    setclientvolumetricfog( start, halfway, halfheight, baseheight, r, g, b, scale_or_transition, sun_r, sun_g, sun_b, sun_dir_x, sun_dir_y, sun_dir_z, sun_start_angle, sun_end_angle, transition, max_opacity );
+    switchtoclientvolumetricfog( 0 );
 }
 
 // BO1 SP's stopextracam( localClientNum ) clears the extra camera entity

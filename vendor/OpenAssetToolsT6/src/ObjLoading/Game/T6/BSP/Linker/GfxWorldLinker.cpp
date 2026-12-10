@@ -1380,14 +1380,16 @@ namespace BSP
         gfxWorld.sunParse.initWorldFog->fogColor.x = 2.35f;
         gfxWorld.sunParse.initWorldFog->fogColor.y = 3.10f;
         gfxWorld.sunParse.initWorldFog->fogColor.z = 3.84f;
-        gfxWorld.sunParse.initWorldFog->fogOpacity = 0.52f;
+        // WaW's and BO1's worlds carry no fog (T5 SunLightParseParams has none): a map's fog is only what its
+        // scripts set, so the world starts clear rather than in mp_dig's fog.
+        gfxWorld.sunParse.initWorldFog->fogOpacity = 0.0f;
         gfxWorld.sunParse.initWorldFog->halfDist = 4450.f;
         gfxWorld.sunParse.initWorldFog->halfHeight = 2000.f;
         gfxWorld.sunParse.initWorldFog->sunFogColor.x = 5.27f;
         gfxWorld.sunParse.initWorldFog->sunFogColor.y = 4.73f;
         gfxWorld.sunParse.initWorldFog->sunFogColor.z = 3.88f;
         gfxWorld.sunParse.initWorldFog->sunFogInner = 0.0f;
-        gfxWorld.sunParse.initWorldFog->sunFogOpacity = 0.67f;
+        gfxWorld.sunParse.initWorldFog->sunFogOpacity = 0.0f;
         gfxWorld.sunParse.initWorldFog->sunFogOuter = 80.84f;
         gfxWorld.sunParse.initWorldFog->sunFogPitch = -29.0f;
         gfxWorld.sunParse.initWorldFog->sunFogYaw = 254.0f;
