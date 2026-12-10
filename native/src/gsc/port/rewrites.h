@@ -54,6 +54,8 @@ namespace w2b::gsc::port
     std::string AnimationTreeName(const std::string& tree);
     std::string AnimationAssetName(const std::string& name);
     std::set<std::string> AnimationNames(const Tokens& tokens);
+    // the `%` at index i opens an animation reference, not a modulo
+    bool IsAnimationReference(const Tokens& tokens, long long i);
     inline std::string ShadowedName(const std::string& name)
     {
         return "waw_" + name;

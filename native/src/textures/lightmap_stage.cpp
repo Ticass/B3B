@@ -35,14 +35,9 @@ namespace w2b::textures
     {
         const auto& project = request.project;
         const auto& roots = request.imageRoots;
-        struct Page
-        {
-            files::fs::path secondary;
-            std::optional<files::fs::path> primary;
-        };
-        std::vector<Page> pages;
+        std::vector<LightmapSources> pages;
         for (unsigned index = 0; auto secondary = FindPage(roots, index, "secondary"); ++index)
-            pages.push_back({std::move(*secondary), FindPage(roots, index, "primary")});
+            pages.push_back({std::move(*secondary), FindPage(roots, index, "primary"), FindPage(roots, index, "secondaryb")});
 
         const auto& materials = request.wawMaterials;
         std::vector<std::string> warnings;
@@ -77,9 +72,8 @@ namespace w2b::textures
         const bool diagnostic = request.diagnostic;
         parallel::For(pages.size(), [&](std::size_t index)
         {
-            const auto& page = pages[index];
             const auto name = "lightmap" + std::to_string(index) + "_dual_secondary";
-            const auto image = BuildLightmap(page.secondary, page.primary, static_cast<unsigned>(index), diagnostic);
+            const auto image = BuildLightmap(pages[index], static_cast<unsigned>(index), diagnostic);
             files::WriteBytes(project / "images" / (name + ".iwi"), image.bytes);
             manifestPages[index] = {{"waw", name}, {"t6", name}};
             reportPages[index] = {index, image.header.width, image.header.height / 3u, name};
@@ -87,10 +81,13 @@ namespace w2b::textures
 
         if (!pages.empty())
         {
-            warnings.push_back("lightmap sun visibility (WaW primary) box-filtered to the secondary page resolution");
+            warnings.push_back("lightmap sun visibility (primary) box-filtered to the secondary page resolution");
             if (materials.size() < litMaterials.size())
-                warnings.push_back("APPROXIMATED lightmaps for T6 donor materials: WaW flat-normal lighting, no "
+                warnings.push_back("APPROXIMATED lightmaps for T6 donor materials: source flat-normal lighting, no "
                                    "directional term, hdrControl0.x assumed 1");
+            if (pages.front().secondaryB)
+                warnings.push_back("APPROXIMATED lightmaps for T6 donor materials: BO1 linear light 1 taken as WaW's, "
+                                   "unmeasured");
         }
         files::WriteText(project / "BSP" / "lightmaps.json",
                          util::JsonDumps({{"pages", std::move(manifestPages)}, {"wawMaterials", materials}}, 1) + "\n");

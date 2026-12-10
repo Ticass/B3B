@@ -72,10 +72,32 @@ namespace w2b::world
             }
         }
 
+        // the grid file versions: WaW's colours as they are, BO1's compressed ones
+        constexpr std::uint32_t worldAtWarGrid = 1, blackOpsGrid = 2;
+
         template <typename T>
         void Append(std::string& bytes, const T& value)
         {
             bytes.append(reinterpret_cast<const char*>(&value), sizeof(value));
+        }
+    }
+
+    void BlackOpsGridToWorldAtWar(std::span<const std::uint8_t, gridPaletteSize> source, std::span<std::uint8_t, gridPaletteSize> out)
+    {
+        // BO1's model-lighting texel (sub_70C4D0): scale by flt_B61368, clamp at 1,
+        // sqrt, times 255, truncated
+        constexpr double modelLightingScale = 0.031372551;
+        const auto gamma = [](const double linear)
+        { return static_cast<std::uint8_t>(255.0 * std::sqrt(std::clamp(linear * modelLightingScale, 0.0, 1.0))); };
+        for (std::size_t at = 0; at < gridPaletteSize; at += 3)
+        {
+            const auto packed = source[at] | static_cast<unsigned>(source[at + 1]) << 8 | static_cast<unsigned>(source[at + 2]) << 16;
+            const auto luminance = std::pow((packed >> 12) / 4095.0, 2.0) * 31.875;
+            const auto red = 4.0 * luminance * ((packed >> 6) & 63) / 63.0;
+            const auto blue = 4.0 * luminance * (packed & 63) / 63.0;
+            out[at] = gamma(red);
+            out[at + 1] = gamma(2.0 * (luminance - red / 4.0 - blue / 4.0));
+            out[at + 2] = gamma(blue);
         }
     }
 
@@ -88,8 +110,8 @@ namespace w2b::world
         const auto magic = source.One<std::array<char, 8>>();
         const auto version = source.One<std::uint32_t>();
         const auto regions = source.One<std::uint32_t>();
-        if (std::string_view(magic.data(), magic.size()) != "W2BLGRD1" || version != 1 || regions > 1)
-            throw std::runtime_error("unsupported WaW light-grid header");
+        if (std::string_view(magic.data(), magic.size()) != "W2BLGRD1" || (version != worldAtWarGrid && version != blackOpsGrid) || regions > 1)
+            throw std::runtime_error("unsupported light-grid header (version " + std::to_string(version) + ")");
         LightGrid grid{};
         grid.hasLightRegions = regions != 0;
         grid.sun = source.One<std::uint32_t>();
@@ -109,6 +131,15 @@ namespace w2b::world
         grid.packedRows = source.Array<std::uint8_t>(raw);
         grid.entries = source.Array<GridEntry>(entries);
         grid.colors = source.Array<std::uint8_t>(static_cast<std::size_t>(colors) * gridPaletteSize);
+        grid.colorSource = "WaW_gamma2";
+        if (version == blackOpsGrid)
+        {
+            const auto compressed = grid.colors;
+            for (std::size_t at = 0; at < compressed.size(); at += gridPaletteSize)
+                BlackOpsGridToWorldAtWar(std::span<const std::uint8_t, gridPaletteSize>(compressed.data() + at, gridPaletteSize),
+                                         std::span<std::uint8_t, gridPaletteSize>(grid.colors.data() + at, gridPaletteSize));
+            grid.colorSource = "BO1_compressed_hdr_as_model_lighting_texel";
+        }
         if (std::ranges::any_of(grid.entries, [colors](const GridEntry& entry) { return entry.color >= colors; }))
             throw std::runtime_error("WaW light-grid entry references an absent palette");
         ReadPoints(grid);
@@ -135,9 +166,12 @@ namespace w2b::world
         if (!grid.packedRows.empty())
             output.append(reinterpret_cast<const char*>(grid.packedRows.data()), grid.packedRows.size());
         std::size_t tracePoints = 0;
-        for (const auto& entry : grid.entries)
+        const bool traced = !grid.visibility.empty();
+        for (std::size_t i = 0; i < grid.entries.size(); ++i)
         {
-            Append(output, GridEntry{entry.color, entry.primary, static_cast<std::uint8_t>(entry.primary ? 255 : 0)});
+            const auto& entry = grid.entries[i];
+            const auto visibility = traced ? grid.visibility[i] : static_cast<std::uint8_t>(entry.primary ? 255 : 0);
+            Append(output, GridEntry{entry.color, entry.primary, visibility});
             tracePoints += entry.trace != 0;
         }
         const auto scale = std::sqrt(8.0);
@@ -148,8 +182,9 @@ namespace w2b::world
         return {{"bounds", {grid.mins, grid.maxs}}, {"axes", {grid.rowAxis, grid.colAxis}}, {"rows", grid.rows.size()},
                 {"packed_row_bytes", grid.packedRows.size()}, {"entries", grid.entries.size()},
                 {"colors", grid.colors.size() / gridPaletteSize}, {"sun_index", grid.sun}, {"status", "runtime_T6_grid"},
-                {"palette_encoding", "WaW_gamma2_to_T6_linear32"}, {"static_model_lighting", std::move(modelReport)},
+                {"palette_encoding", "WaW_gamma2_to_T6_linear32"}, {"source_palette_encoding", grid.colorSource}, {"static_model_lighting", std::move(modelReport)},
                 {"source_trace_mask_points", tracePoints},
+                {"primary_light_visibility", traced ? "traced" : "full"},
                 {"corner_obstruction_checks", "T4_runtime_traces_not_representable_in_T6_visibility"}};
     }
 }

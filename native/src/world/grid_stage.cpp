@@ -97,6 +97,7 @@ namespace w2b::world
         files::WriteText(request.models->placements, util::JsonDumps(placements, 1) + "\n");
         const auto filled = FillHiddenPoints(grid, tracer, (grid.colors.size() + samples.palette.size()) / gridPaletteSize, samples.summary);
         samples.palette.insert(samples.palette.end(), filled.begin(), filled.end());
+        TracePrimaryVisibility(grid, tracer, ReadLightSources(lights.at("lights")));
         return WriteLightGrid(grid, request.destination, samples.palette, std::move(samples.summary));
     }
 }

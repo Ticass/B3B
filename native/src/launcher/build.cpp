@@ -6,6 +6,7 @@
 #include "core/hash.h"
 #include "core/process.h"
 #include "core/regex.h"
+#include "core/source_game.h"
 #include "diagnostics.h"
 #include "images.h"
 
@@ -66,6 +67,23 @@ namespace w2b::launcher
             for (size_t i = 0; i < parts.size(); i++)
                 out += (i ? sep : "") + parts[i];
             return out;
+        }
+
+        // The install the map comes from: a source game with its main folder and
+        // the zones a zombies session always loads.
+        Check SourceGameCheck(const std::string& install)
+        {
+            const auto root = Path(install);
+            const auto* game = install.empty() ? nullptr : source_game::Installed(root);
+            if (!game)
+                return {"Source game", false, "Select a World at War or Black Ops install"};
+            std::vector<std::string> missing;
+            if (!Exists(root / "main"))
+                missing.emplace_back("main");
+            for (const auto zone : game->baseZones)
+                if (source_game::FindZone(*game, root, zone).empty())
+                    missing.emplace_back(std::string(zone) + ".ff");
+            return {std::string(game->title), missing.empty(), missing.empty() ? "Ready" : "Missing: " + Join(missing, ", ")};
         }
 
         // json.dumps(value) of a string, as all2raw.key hashes it
@@ -240,7 +258,7 @@ namespace w2b::launcher
                     missing.push_back(p);
             checks.push_back({name, missing.empty(), missing.empty() ? "Ready" : "Missing: " + Join(missing, ", "), required});
         };
-        files("World at War", settings.waw, {"main", "zone/english/common.ff", "zone/english/code_post_gfx.ff"});
+        checks.push_back(SourceGameCheck(settings.waw));
         files("Black Ops II + Mod Tools", settings.bo2,
               {"bin/Linker.exe", "raw/animtrees/fxanim_props.atr", "raw/zm/mapstable.csv", "raw/zm/gametypestable.csv", "raw/maps/mp/zombies/_zm.gsc",
                "mods/zm_test/maps/mp/zm_test.gsc", "mods/zm_test/clientscripts/mp/zm_test.csc", "zone/all/common_zm.ff", "zone/all/code_post_gfx_zm.ff"});

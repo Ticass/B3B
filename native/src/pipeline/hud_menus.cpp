@@ -213,7 +213,7 @@ namespace w2b::pipeline
             std::error_code e;
             for (const auto& zone : stock.ZonesDefining("menu", name))
             {
-                const auto path = stock.ZoneDir() / files::FromUtf8(zone + ".ff");
+                const auto path = stock.ZoneFile(zone);
                 if (const auto size = fs::file_size(path, e); !e)
                     zones.emplace_back(size, path);
             }
@@ -303,7 +303,7 @@ namespace w2b::pipeline
             return out;
         std::vector<fs::path> zones;
         for (const auto& zone : SourceZones(roots))
-            if (zone.parent_path() != stock->ZoneDir())
+            if (!stock->IsStockZoneFile(zone))
                 zones.push_back(zone);
         // the mod's own zone is loaded over the map's
         std::ranges::stable_partition(zones, [](const fs::path& zone) { return mod::Lower(files::Utf8(zone.filename())) == "mod.ff"; });

@@ -2,6 +2,7 @@
 // WaW vision files to neutral T6 visions, the
 // native LUT atlas and the full-screen film overlay materials.
 
+#include "core/source_game.h"
 #include "core/text.h"
 
 #include <filesystem>
@@ -34,7 +35,7 @@ namespace w2b::visions
         std::vector<std::filesystem::path> roots, iwds;
         extract::StockWaw* stock = nullptr;
         std::optional<std::filesystem::path> donor, sourceRoot, techsetDump;
-    };
+        source_game::VisionFilm film = source_game::VisionFilm::WorldAtWar;    };
 
     // visions.stage: the vision report (the LUTs, the glow overlay, the script render dvars)
     util::Json StageVisions(const VisionRequest& request);

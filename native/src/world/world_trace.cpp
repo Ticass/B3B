@@ -8,15 +8,16 @@ namespace w2b::world
 {
     namespace
     {
+        constexpr double cellLength = 128;
+
         template <typename Visit>
         bool VisitCells(const Vec3& min, const Vec3& max, Visit visit)
         {
-            constexpr double size = 128;
             Cell low, high;
             for (std::size_t axis = 0; axis < min.size(); ++axis)
             {
-                low[axis] = FloorCell(min[axis] / size);
-                high[axis] = FloorCell(max[axis] / size);
+                low[axis] = FloorCell(min[axis] / cellLength);
+                high[axis] = FloorCell(max[axis] / cellLength);
             }
             for (int x = low[0]; x <= high[0]; ++x)
                 for (int y = low[1]; y <= high[1]; ++y)
@@ -108,6 +109,12 @@ namespace w2b::world
 
     void WorldTracer::Add(Shape shape, const Vec3& min, const Vec3& max)
     {
+        const bool first = cells_.empty();
+        for (std::size_t axis = 0; axis < min.size(); ++axis)
+        {
+            mins_[axis] = first ? min[axis] : std::min(mins_[axis], min[axis]);
+            maxs_[axis] = first ? max[axis] : std::max(maxs_[axis], max[axis]);
+        }
         VisitCells(min, max, [&](const Cell& cell)
         {
             cells_[cell].push_back(shape);
@@ -115,24 +122,46 @@ namespace w2b::world
         });
     }
 
+    bool WorldTracer::HitsCell(const Cell& cell, const Vec3& start, const Vec3& end) const
+    {
+        const auto found = cells_.find(cell);
+        if (found == cells_.end())
+            return false;
+        return std::ranges::any_of(found->second, [&](const Shape& shape)
+        {
+            return shape.brush ? HitsBrush(world_.brushes[shape.index], start, end, compensated_) :
+                                 HitsTriangle(triangles_[shape.index], start, end, compensated_);
+        });
+    }
+
     bool WorldTracer::Visible(const Vec3& start, const Vec3& end) const
     {
-        Vec3 min, max;
-        for (std::size_t axis = 0; axis < min.size(); ++axis)
+        // The segment is walked one cell length at a time so that a long ray visits the cells along it, not every
+        // cell of its bounding box.
+        const auto delta = Subtract(end, start);
+        const auto steps = std::max(1.0, std::ceil(std::sqrt(Dot(delta, delta)) / cellLength));
+        for (double step = 0; step < steps; ++step)
         {
-            min[axis] = std::min(start[axis], end[axis]);
-            max[axis] = std::max(start[axis], end[axis]);
+            Vec3 min, max;
+            for (std::size_t axis = 0; axis < min.size(); ++axis)
+            {
+                const auto from = start[axis] + delta[axis] * (step / steps);
+                const auto to = start[axis] + delta[axis] * ((step + 1) / steps);
+                min[axis] = std::min(from, to);
+                max[axis] = std::max(from, to);
+            }
+            if (!VisitCells(min, max, [&](const Cell& cell) { return !HitsCell(cell, start, end); }))
+                return false;
         }
-        return VisitCells(min, max, [&](const Cell& cell)
-        {
-            const auto found = cells_.find(cell);
-            if (found == cells_.end())
-                return true;
-            for (const auto& shape : found->second)
-                if (shape.brush ? HitsBrush(world_.brushes[shape.index], start, end, compensated_) :
-                                  HitsTriangle(triangles_[shape.index], start, end, compensated_))
-                    return false;
-            return true;
-        });
+        return true;
+    }
+
+    bool WorldTracer::VisibleToward(const Vec3& start, const Vec3& direction) const
+    {
+        // Far enough to leave the box around every traced shape from any start.
+        const auto span = Subtract(maxs_, mins_);
+        const auto fromMins = Subtract(start, mins_), fromMaxs = Subtract(start, maxs_);
+        const auto reach = std::sqrt(Dot(span, span)) + std::sqrt(std::min(Dot(fromMins, fromMins), Dot(fromMaxs, fromMaxs)));
+        return Visible(start, {start[0] + direction[0] * reach, start[1] + direction[1] * reach, start[2] + direction[2] * reach});
     }
 }

@@ -10,6 +10,7 @@
 #include "bridge_support.h"
 #include "bridge_tail.h"
 #include "core/regex.h"
+#include "core/source_game.h"
 #include "core/zip.h"
 #include "materials/t6_material.h"
 #include "core/timeline.h"
@@ -245,6 +246,7 @@ namespace w2b::pipeline
         private:
             void OpenSources();
             void StageIwdWeapons(const std::vector<fs::path>& mapIwdDirs);
+            std::optional<fs::path> WaveletBooks() const;
             void StageGeometry();
             void OpenModToolsSources();
             void PortScripts();
@@ -330,15 +332,22 @@ namespace w2b::pipeline
             for (const auto& folder : imageIwds_)
                 if (extract::Resolve(folder) != stockIwds)
                     overrides.push_back(folder);
-            // the WaW Mod Tools' AssetViewer decodes wavelet IWIs (wawsource.locate_mod_tools)
+            recovery_ = std::make_unique<textures::IwdRecovery>(imageIwds_, projectRoot_ / "wavelet_src", WaveletBooks(), sourceImages, overrides);
+            StageIwdWeapons(overrides);
+        }
+
+        // The binary holding the wavelet IWI code books: the source game's own when it ships them (BO1), else the
+        // WaW Mod Tools' AssetViewer (wawsource.locate_mod_tools)
+        std::optional<fs::path> BridgeStage::WaveletBooks() const
+        {
+            if (const auto* game = o_.wawRoot ? source_game::Installed(*o_.wawRoot) : nullptr; game && !game->waveletBooks.empty())
+                return *o_.wawRoot / game->waveletBooks;
             std::optional<fs::path> modTools = o_.wawModTools;
             if (!modTools && o_.wawRoot && mod::IsFile(*o_.wawRoot / "bin/linker_pc.exe"))
                 modTools = o_.wawRoot;
             else if (!modTools && mod::IsFile(extract::ResourceRoot() / "wawModTools/bin/linker_pc.exe"))
                 modTools = extract::ResourceRoot() / "wawModTools";
-            const auto wavelet = modTools ? std::optional(*modTools / "bin/AssetViewer.exe") : std::nullopt;
-            recovery_ = std::make_unique<textures::IwdRecovery>(imageIwds_, projectRoot_ / "wavelet_src", wavelet, sourceImages, overrides);
-            StageIwdWeapons(overrides);
+            return modTools ? std::optional(*modTools / "bin/AssetViewer.exe") : std::nullopt;
         }
 
         // A weapon file in the map's own IWDs (weapons/sp/<name>) is the one WaW
@@ -649,7 +658,14 @@ namespace w2b::pipeline
                     const auto hit = stockRoots.find(name);
                     return hit == stockRoots.end() ? std::nullopt : std::optional(hit->second);
                 };
-                const auto summary = bridge::Reported([&] { return physics::StageDynents(projectRoot_, mapDynents_, roots_, lookup, FX_OUTPUT_PREFIX); });
+                const auto effect = [&](const std::string& name) -> std::optional<std::string>
+                {
+                    return effects_.table.contains(name) ? std::optional(std::string(FX_OUTPUT_PREFIX) + name) : std::nullopt;
+                };
+                const auto summary = bridge::Reported([&] { return physics::StageDynents(projectRoot_, mapDynents_, roots_, lookup, effect); });
+                if (Truthy(summary.value("unconverted_fx", Json())))
+                    report_.Warn("DYNENT_FX_UNCONVERTED " + mod::Join(summary["unconverted_fx"].get<std::vector<std::string>>(), ", ") +
+                                 ": the dynents that break with them play no effect (see UNSUPPORTED_FX)");
                 if (Truthy(summary.value("resting", Json())))
                 {
                     std::vector<std::string> resting;

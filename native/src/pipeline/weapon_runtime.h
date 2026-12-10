@@ -1,6 +1,6 @@
 #pragma once
 // The weapons mod.ff carries: animnotes.stage_weapon_events (weapon sound
-// notes added to the raw v17 xanims) and weapons.stage_runtime (which staged
+// notes added to the raw xanims) and weapons.stage_runtime (which staged
 // weapons convert whole, BO2 equivalents for absent models (bo2equiv), the
 // written T6 weapon files, zone lines and content_source/weapons.runtime.json).
 

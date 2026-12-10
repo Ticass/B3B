@@ -79,7 +79,7 @@ namespace w2b::physics
         return first == name.npos ? std::string{} : name.substr(first);
     }
 
-    Json WriteDynents(const Path& project, const Json& entries, const Json& presets, std::string_view effectPrefix)
+    Json WriteDynents(const Path& project, const Json& entries, const Json& presets, const EffectLookup& effects)
     {
         const auto target = project / "BSP/dynents.json";
         if (entries.empty())
@@ -90,6 +90,7 @@ namespace w2b::physics
         auto output = Json::array();
         auto resting = Json::array();
         std::set<std::string> models;
+        std::set<std::string> unconvertedFx;
         std::size_t clutter = 0, destructible = 0;
         for (const auto& entity : entries)
         {
@@ -109,9 +110,17 @@ namespace w2b::physics
             for (auto& index : constraints)
                 if (index == WawNoConstraint)
                     index = T6NoConstraint;
+            // an effect that did not convert plays nothing when the dynent breaks, as its script registration does
             const auto& effect = entity.at("destroyFx");
-            const auto destroyFx = effect.is_null() || effect.get_ref<const std::string&>().empty()
-                ? std::string{} : std::string(effectPrefix) + effect.get_ref<const std::string&>();
+            std::string destroyFx;
+            if (!effect.is_null() && !effect.get_ref<const std::string&>().empty())
+            {
+                const auto& source = effect.get_ref<const std::string&>();
+                if (const auto staged = effects(source))
+                    destroyFx = *staged;
+                else
+                    unconvertedFx.insert(source);
+            }
             output.push_back({{"type", type}, {"quat", entity.at("quat")}, {"origin", entity.at("origin")}, {"xModel", model},
                               {"physPreset", presets.value(PresetName(entity), std::string{})},
                               {"destroyFx", destroyFx},
@@ -121,6 +130,6 @@ namespace w2b::physics
         const auto count = output.size();
         files::WriteText(target, util::JsonDumps({{"version", 1}, {"dynents", std::move(output)}}, 1) + "\n");
         return {{"count", count}, {"models", models}, {"clutter", clutter}, {"destructible", destructible},
-                {"resting", std::move(resting)}};
+                {"resting", std::move(resting)}, {"unconverted_fx", std::move(unconvertedFx)}};
     }
 }

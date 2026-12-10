@@ -36,11 +36,12 @@ namespace w2b::pipeline
                     port::HookBo2Characters(mainGsc);
                 port::HookBo2Weapons(mainGsc);
                 port::HookBo2Box(mainGsc);
-                for (const auto& line : port::DropPreservedTemplateInits(mainGsc, projectRoot, mainCsc))
-                    warnings.push_back("template init dropped, the ported WaW script owns it: " + line);
                 if (!bo2Root)
                     throw std::runtime_error("BO2 runtime sources required to stage WaW perk ownership");
                 port::StageBo2PerkSupport(projectRoot, *bo2Root, stockPerks);
+                // after the owned BO2 bootstraps are staged: some of the lines are theirs
+                for (const auto& line : port::DropPreservedTemplateInits(mainGsc, projectRoot, mainCsc))
+                    warnings.push_back("template init dropped, the ported source script owns it: " + line);
                 const auto perks = port::perktable::Stage(projectRoot);
                 report.Add("emulated_perks", perks);
                 if (perks.contains("error"))

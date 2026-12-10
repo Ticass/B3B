@@ -841,12 +841,16 @@ namespace w2b::pipeline
         {
             const auto driver = stockWaw->RootFor("snddriverglobals", "singleton");
             for (const auto& [zone, _] : stockWaw->Index().items())
-                if (StartsWith(zone, "nazi_zombie") && !mod::EndsWith(zone, "_load") && !mod::EndsWith(zone, "_patch"))
+                if (zone.starts_with(stockWaw->game.mapZonePrefix) && !mod::EndsWith(zone, "_load") && !mod::EndsWith(zone, "_patch"))
                     wawZones.push_back(zone);
             std::sort(wawZones.begin(), wawZones.end());
-            if (driver && !wawZones.empty())
+            const auto globalsFile = driver ? std::optional(driver->second / "soundglobals/singleton.w2bsndglobals.json") : std::nullopt;
+            if (globalsFile && !mod::IsFile(*globalsFile))
+                recordsReason = "UNSUPPORTED_SNDDRIVERGLOBALS " + std::string(stockWaw->game.title) + " sound driver globals in " + driver->first +
+                                ": no dumper for this game";
+            else if (driver && !wawZones.empty())
             {
-                const auto globals = mod::Json(driver->second / "soundglobals/singleton.w2bsndglobals.json");
+                const auto globals = mod::Json(*globalsFile);
                 std::vector<fs::path> roots;
                 for (const auto& zone : wawZones)
                     roots.push_back(stockWaw->Dump(zone, std::string("sound")));

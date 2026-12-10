@@ -3,6 +3,7 @@
 #include "cli/gsc_tools.h"
 #include "core/asset_paths.h"
 #include "core/files.h"
+#include "core/source_game.h"
 #include "core/text.h"
 #include "extract/cache.h"
 #include "extract/stock.h"
@@ -323,7 +324,8 @@ namespace
             if (const auto* r = p->Option("--bo2-cache-root"))
                 caches.bo2 = w2b::files::FromUtf8(*r);
             const auto f = [](const std::string& s) { return w2b::files::FromUtf8(s); };
-            w2b::extract::Prepare(f(settings.waw), f(settings.t4) / "Unlinker.exe", caches.waw, "T4", refresh);
+            const std::string sourceEngine(w2b::source_game::Detect(f(settings.waw)).engine);
+            w2b::extract::Prepare(f(settings.waw), f(settings.t4) / "Unlinker.exe", caches.waw, sourceEngine, refresh);
             w2b::extract::Prepare(f(settings.bo2), f(settings.t6) / "Unlinker.exe", caches.bo2, "T6", refresh);
             std::error_code ec;
             if (!settings.fastfile.empty() && std::filesystem::is_regular_file(f(settings.fastfile), ec))

@@ -881,7 +881,10 @@ namespace w2b::sound
             return report;
         }
 
-        // animnotes.notification_offset: the note count after a raw v17 xanim's motion tracks
+        // animnotes.notification_offset: the note count after a raw xanim's motion
+        // tracks. Versions 17 (WaW), 18 and 19 (BO1, BO2) share the track and note
+        // layout; they differ in the header and the delta rotation, as OAT's
+        // CompiledXAnimWriter writes them (xanim::binary17/18/19).
         size_t NotificationOffset(const std::string& raw)
         {
             const auto u16 = [&](const size_t at)
@@ -890,11 +893,17 @@ namespace w2b::sound
                 std::memcpy(&v, raw.data() + at, 2);
                 return v;
             };
-            const unsigned frames = u16(2), bones = u16(4), flags = static_cast<unsigned char>(raw[6]);
+            const unsigned version = u16(0), frames = u16(2), bones = u16(4), flags = static_cast<unsigned char>(raw[6]);
+            if (!IsRawXAnimVersion(version))
+                throw std::runtime_error("raw xanim version " + std::to_string(version) + " is not 17, 18 or 19");
+            const bool t6Layout = version == 19 && (flags & 0x80); // binary19::FLAG_T6_COMPATIBILITY
+            const bool delta3d = (version == 18 || t6Layout) && (flags & 0x4);
             const unsigned numframes = flags & 1 ? frames : frames - 1;
             const unsigned loopFrames = numframes + 1;
             const bool byteIndices = numframes < 256;
             size_t pos = 10;
+            if (version == 19 && !t6Layout && (flags & 0x8)) // binary19::FLAG_T5_STREAMABLE: the primed length follows
+                pos += 4;
             const auto count = [&]
             {
                 pos += 2;
@@ -920,10 +929,11 @@ namespace w2b::sound
             };
             if (flags & 2)
             {
+                const unsigned rotation = delta3d ? 6 : 2; // three int16 components, else one
                 const unsigned n = count();
-                pos += n == 1 ? 2 : 0;
+                pos += n == 1 ? rotation : 0;
                 if (n > 1)
-                    keyed(n, 2);
+                    keyed(n, rotation);
                 trans();
             }
             if (bones)

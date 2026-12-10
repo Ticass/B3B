@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 
 namespace w2b::shaders::runtime
@@ -136,75 +137,126 @@ namespace w2b::shaders::runtime
                                  });
     }
 
+    namespace
+    {
+        const regex::Regex& RegisterOperand()
+        {
+            static const regex::Regex reg("^(r\\d+|v\\d+|c\\d+|oC\\d+|o\\d+|oDepth)(?:\\.([xyzwrgba]{1,4}))?$");
+            return reg;
+        }
+
+        // one arithmetic instruction of a shader_asm listing
+        struct Instruction
+        {
+            std::string op; // without its _sat/_pp modifiers
+            std::vector<std::string> args;
+            std::string line;
+        };
+
+        // the listing's instructions; declarations, definitions and the version line are not
+        std::vector<Instruction> Instructions(const std::string& assembly)
+        {
+            std::vector<Instruction> out;
+            for (const auto rawLine : util::SplitLines(assembly))
+            {
+                std::string line(rawLine);
+                if (const auto at = line.find("//"); at != std::string::npos)
+                    line.resize(at);
+                line = Strip(line);
+                const auto space = line.find(' ');
+                std::string op = line.substr(0, space);
+                const std::string tail = space == std::string::npos ? std::string() : line.substr(space + 1);
+                op = op.substr(0, op.find('_'));
+                if (tail.empty() || op == "def" || op == "defi" || op.rfind("dcl", 0) == 0 || op == "vs" || op == "ps")
+                    continue;
+                Instruction instruction{op, {}, line};
+                for (const auto part : util::Split(tail, ","))
+                    instruction.args.push_back(Strip(part));
+                out.push_back(std::move(instruction));
+            }
+            return out;
+        }
+
+        // The register a source operand reads and the components it reads: for
+        // one destination channel of an elementwise or scalar op, else what the
+        // whole op reads (dp3/nrm three, dp2add two, the rest four).
+        std::optional<std::pair<std::string, std::string>> OperandRead(const std::string& op, std::string token, const char* channel)
+        {
+            static const regex::Regex absCall("^abs\\((.*)\\)$");
+            while (!token.empty() && token[0] == '-')
+                token.erase(0, 1);
+            token = absCall.Sub("\\1", token);
+            for (size_t at; (at = token.find("_abs")) != std::string::npos;)
+                token.erase(at, 4);
+            const auto m = RegisterOperand().FullMatch(token);
+            if (!m)
+                return std::nullopt;
+            auto sw = Translate(m->Group(2).value_or("xyzw"));
+            sw += std::string(4 - sw.size(), sw.back());
+            if (!channel)
+                return std::pair{std::string((*m)[1]), sw.substr(0, op == "dp3" || op == "nrm" ? 3 : op == "dp2add" ? 2 : 4)};
+            return std::pair{std::string((*m)[1]), std::string(1, sw[std::string("xyzw").find(*channel)])};
+        }
+
+        // Calls visit(channel, register, components) for every source operand
+        // read on behalf of each written channel; false when the instruction
+        // has no register destination, so its reads are not known per channel.
+        template <typename Visit> bool VisitReads(const Instruction& instruction, Visit visit)
+        {
+            static const std::set<std::string> elementwise{"mov", "add", "sub", "mul", "mad", "min", "max", "slt", "sge", "frc", "abs", "cmp", "lrp", "dsx", "dsy"};
+            static const std::set<std::string> scalar{"rcp", "rsq", "exp", "log", "pow"};
+            // shader model 3 ops whose first operand is read, not written
+            static const std::set<std::string> noDestination{"texkill", "if", "ifc", "breakc", "break", "callnz", "rep", "loop"};
+            const auto dst = RegisterOperand().FullMatch(instruction.args[0]);
+            if (!dst || noDestination.count(instruction.op))
+                return false;
+            for (const char ch : Translate(dst->Group(2).value_or("xyzw")))
+            {
+                static const char x = 'x';
+                const char* channel = elementwise.count(instruction.op) ? &ch : scalar.count(instruction.op) ? &x : nullptr;
+                for (size_t i = 1; i < instruction.args.size(); i++)
+                    if (const auto read = OperandRead(instruction.op, instruction.args[i], channel))
+                        visit(ch, read->first, read->second);
+            }
+            return true;
+        }
+    } // namespace
+
+    std::set<char> ReadComponents(const std::string& assembly, const std::string& reg)
+    {
+        std::set<char> out;
+        const regex::Regex word("\\b" + regex::Escape(reg) + "\\b");
+        for (const auto& instruction : Instructions(assembly))
+        {
+            const bool known = VisitReads(instruction, [&](char, const std::string& r, const std::string& comps)
+                                          {
+                                              if (r == reg)
+                                                  out.insert(comps.begin(), comps.end());
+                                          });
+            if (!known && word.Search(instruction.line))
+                return {'x', 'y', 'z', 'w'};
+        }
+        return out;
+    }
+
     std::set<std::pair<std::string, char>> TaintedOutputs(const std::string& assembly, const std::set<std::string>& sources)
     {
-        static const regex::Regex reg("^(r\\d+|v\\d+|c\\d+|oC\\d+|o\\d+|oDepth)(?:\\.([xyzwrgba]{1,4}))?$");
-        static const regex::Regex absCall("^abs\\((.*)\\)$");
-        static const std::set<std::string> elementwise{"mov", "add", "sub", "mul", "mad", "min", "max", "slt", "sge", "frc", "abs", "cmp", "lrp", "dsx", "dsy"};
         std::map<std::string, std::set<char>> taint;
-        for (const auto rawLine : util::SplitLines(assembly))
+        for (const auto& instruction : Instructions(assembly))
         {
-            std::string line(rawLine);
-            if (const auto at = line.find("//"); at != std::string::npos)
-                line.resize(at);
-            line = Strip(line);
-            const auto space = line.find(' ');
-            std::string op = line.substr(0, space);
-            const std::string tail = space == std::string::npos ? std::string() : line.substr(space + 1);
-            op = op.substr(0, op.find('_'));
-            if (tail.empty() || op == "def" || op == "defi" || op.rfind("dcl", 0) == 0 || op == "vs" || op == "ps")
-                continue;
-            std::vector<std::string> args;
-            for (const auto part : util::Split(tail, ","))
-                args.push_back(Strip(part));
-            const auto dst = reg.FullMatch(args[0]);
-            if (!dst)
-                continue;
-            const auto mask = Translate(dst->Group(2).value_or("xyzw"));
-            const auto reads = [&](std::string token, const char* channel)
-            {
-                while (!token.empty() && token[0] == '-')
-                    token.erase(0, 1);
-                token = absCall.Sub("\\1", token);
-                for (size_t at; (at = token.find("_abs")) != std::string::npos;)
-                    token.erase(at, 4);
-                const auto m = reg.FullMatch(token);
-                if (!m)
-                    return false;
-                const auto r = (*m)[1];
-                auto sw = Translate(m->Group(2).value_or("xyzw"));
-                sw += std::string(4 - sw.size(), sw.back());
-                if (sources.count(r))
-                    return true;
-                std::string comps;
-                if (!channel)
-                    comps = sw.substr(0, op == "dp3" || op == "nrm" ? 3 : op == "dp2add" ? 2 : 4);
-                else
-                    comps = std::string(1, sw[std::string("xyzw").find(*channel)]);
-                const auto it = taint.find(r);
-                return it != taint.end() && std::any_of(comps.begin(), comps.end(), [&](const char c) { return it->second.count(c) > 0; });
-            };
             std::set<char> fresh;
-            for (const char ch : mask)
-            {
-                bool hit = false;
-                for (size_t i = 1; i < args.size() && !hit; i++)
-                {
-                    if (elementwise.count(op))
-                        hit = reads(args[i], &ch);
-                    else if (op == "rcp" || op == "rsq" || op == "exp" || op == "log" || op == "pow")
-                    {
-                        static const char x = 'x';
-                        hit = reads(args[i], &x);
-                    }
-                    else
-                        hit = reads(args[i], nullptr);
-                }
-                if (hit)
-                    fresh.insert(ch);
-            }
+            const bool known = VisitReads(instruction, [&](const char ch, const std::string& r, const std::string& comps)
+                                          {
+                                              const auto it = taint.find(r);
+                                              if (sources.count(r) ||
+                                                  (it != taint.end() && std::any_of(comps.begin(), comps.end(), [&](const char c) { return it->second.count(c) > 0; })))
+                                                  fresh.insert(ch);
+                                          });
+            if (!known)
+                continue;
+            const auto dst = RegisterOperand().FullMatch(instruction.args[0]);
             auto& current = taint[(*dst)[1]];
-            for (const char ch : mask)
+            for (const char ch : Translate(dst->Group(2).value_or("xyzw")))
                 current.erase(ch);
             current.insert(fresh.begin(), fresh.end());
         }

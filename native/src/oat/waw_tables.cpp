@@ -5,8 +5,11 @@
 #include "oat/oat_state.h"
 
 #include "Game/T4/T4.h"
+#include "Game/T5/T5.h"
 
 #include <nlohmann/json.hpp>
+
+#include <stdexcept>
 
 namespace w2b::oat
 {
@@ -67,30 +70,46 @@ namespace w2b::oat
             }
             return {{"baseModel", Asset(def.baseModel)}, {"clientOnly", def.clientOnly}, {"pieces", std::move(pieces)}};
         }
+
+        // Both source games lay the table out alike: 16 surface types, each
+        // with 31 non-flesh and 4 flesh effects.
+        template<typename AssetImpactFx> Json ImpactTable(const Zone& zone)
+        {
+            Json out;
+            for (const auto* asset : zone.m_pools.PoolAssets<AssetImpactFx>())
+            {
+                const auto* table = asset->Asset();
+                if (asset->IsReference() || !table->table || (table->name && *table->name)) // the game looks the one named "" up
+                    continue;
+                out = Json::array();
+                for (int type = 0; type < 16; type++)
+                {
+                    auto row = Json::array();
+                    for (const auto* effect : table->table[type].nonflesh)
+                        row.push_back(effect ? Name(effect->name) : std::string());
+                    for (const auto* effect : table->table[type].flesh)
+                        row.push_back(effect ? Name(effect->name) : std::string());
+                    out.push_back(std::move(row));
+                }
+            }
+            return out;
+        }
     } // namespace
 
     std::string ReadImpactTable(const WawZone& zone)
     {
         const std::lock_guard guard(StateLock());
         const CapturedOutput quiet;
-        Json out;
-        for (const auto* asset : Loaded(zone.fastfile, zone.searchPaths).Get().m_pools.PoolAssets<T4::AssetImpactFx>())
+        const auto& loaded = Loaded(zone.fastfile, zone.searchPaths).Get();
+        switch (loaded.m_game_id)
         {
-            const auto* table = asset->Asset();
-            if (asset->IsReference() || !table->table || (table->name && *table->name)) // the game looks the one named "" up
-                continue;
-            out = Json::array();
-            for (int type = 0; type < 16; type++)
-            {
-                auto row = Json::array();
-                for (const auto* effect : table->table[type].nonflesh)
-                    row.push_back(effect ? Name(effect->name) : std::string());
-                for (const auto* effect : table->table[type].flesh)
-                    row.push_back(effect ? Name(effect->name) : std::string());
-                out.push_back(std::move(row));
-            }
+        case GameId::T4:
+            return ImpactTable<T4::AssetImpactFx>(loaded).dump();
+        case GameId::T5:
+            return ImpactTable<T5::AssetImpactFx>(loaded).dump();
+        default:
+            throw std::runtime_error("impact tables are read from World at War and Black Ops zones only: " + zone.fastfile.string());
         }
-        return out.dump();
     }
 
     std::string AssetNames(const WawZone& zone)
@@ -111,7 +130,10 @@ namespace w2b::oat
         const std::lock_guard guard(StateLock());
         const CapturedOutput quiet;
         auto out = Json::object();
-        const auto& loaded = Loaded(zone.fastfile, zone.searchPaths).Get();
+        const auto& zoneLoaded = Loaded(zone.fastfile, zone.searchPaths);
+        if (!IsWorldAtWarZone<T5::AssetDestructibleDef>(zoneLoaded, "DESTRUCTIBLEDEF"))
+            return out.dump();
+        const auto& loaded = zoneLoaded.Get();
         for (const auto* asset : loaded.m_pools.PoolAssets<T4::AssetDestructibleDef>())
             if (!asset->IsReference())
                 out[asset->m_name] = Dump(*asset->Asset(), loaded);

@@ -1,3 +1,4 @@
+#include "world/grid_models.h"
 #include "world/collision_plan.h"
 #include "world/collision_records.h"
 #include "world/terrain_ownership.h"
@@ -209,4 +210,53 @@ TEST_CASE("Light-grid traces respect the world brush reach and terrain material"
     CHECK(tracer.Visible({0, 0, 4}, {0, 0, 8}));
     CHECK_FALSE(tracer.Visible({1, 1, -1}, {1, 1, 1}));
     CHECK(tracer.Visible({3, 3, -1}, {3, 3, 1}));
+}
+
+namespace
+{
+    ClipBrush Box(const ClipPoint& mins, const ClipPoint& maxs)
+    {
+        ClipBrush brush{mins, maxs, 1, {}, {}};
+        brush.planes = {{{1, 0, 0}, maxs[0], 0}, {{-1, 0, 0}, -mins[0], 0},
+                        {{0, 1, 0}, maxs[1], 0}, {{0, -1, 0}, -mins[1], 0},
+                        {{0, 0, 1}, maxs[2], 0}, {{0, 0, -1}, -mins[2], 0}};
+        return brush;
+    }
+
+    // A roof over x < 0, 50 to 60 units above the grid point at the world origin.
+    CollisionWorld Roof()
+    {
+        CollisionWorld world;
+        world.brushes.push_back(Box({-1000, -1000, 50}, {0, 1000, 60}));
+        return world;
+    }
+}
+
+TEST_CASE("A long trace finds a blocker far along the ray")
+{
+    CollisionWorld world;
+    world.brushes.push_back(Box({-1000, -1000, 50}, {1000, 1000, 60}));
+    world.brushes.push_back(Box({5000, 5000, 5000}, {5010, 5010, 5010}));
+    const WorldTracer tracer(world, 0x2001, true);
+    CHECK_FALSE(tracer.Visible({4000, 4000, 4005}, {6000, 6000, 6005}));
+    CHECK(tracer.Visible({4000, 4000, 4100}, {6000, 6000, 6100}));
+    CHECK_FALSE(tracer.VisibleToward({0, 0, 0}, {0, 0, 1}));
+    CHECK(tracer.VisibleToward({0, 0, 100}, {0, 0, 1}));
+}
+
+TEST_CASE("Grid entries take the share of their cell that sees their primary light")
+{
+    const auto world = Roof();
+    const WorldTracer tracer(world, 0x2001, true);
+    LightGrid grid{};
+    grid.sun = 1;
+    // Cell (4096, 4096, 2048) is the world origin: the cells are 32 x 32 x 64 units from -131072.
+    grid.entries = {{0, 1, 0}, {0, 1, 0}, {0, 255, 0}, {0, 0, 0}, {0, 2, 0}};
+    grid.points = {{{4096, 4096, 2048}, 0}, {{4096, 4096, 2050}, 1}, {{4090, 4096, 2048}, 2}, {{4100, 4096, 2048}, 3},
+                   {{4110, 4096, 2048}, 4}};
+    const std::vector<LightSource> lights{{{0, 0, 0}, std::nullopt}, {{0, 0, 0}, Vec3{0, 0, 1}}, {{320, 0, 200}, std::nullopt}};
+    TracePrimaryVisibility(grid, tracer, lights);
+    CHECK(grid.visibility == std::vector<std::uint8_t>{128, 255, 0, 0, 255});
+    grid.entries[4].primary = 3;
+    CHECK_THROWS(TracePrimaryVisibility(grid, tracer, lights));
 }

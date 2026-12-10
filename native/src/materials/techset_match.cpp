@@ -31,30 +31,29 @@ namespace w2b::materials
                 else
                     return std::nullopt;
             }
-            for (const auto feature : source.features)
+            // the cost and report of a source feature the target lacks
+            static const std::map<std::string, std::pair<int, std::string>, std::less<>> dropped{
+                {"d", {3, "detail map dropped"}}, {"n", {12, "normal map dropped"}}, {"s", {10, "specular map dropped"}}};
+            // the cost of a target feature the source lacks, when the target can draw without it
+            static const std::map<std::string, int, std::less<>> added{{"n", 1}, {"x", 2}, {"v", 4}};
+            for (const auto& feature : source.features)
             {
                 if (target.features.contains(feature))
                     continue;
-                switch (feature)
-                {
-                case 'c': return std::nullopt;
-                case 'd': cost += 3; notes.push_back(prefix + "detail map dropped"); break;
-                case 'n': cost += 12; notes.push_back(prefix + "normal map dropped"); break;
-                case 's': cost += 10; notes.push_back(prefix + "specular map dropped"); break;
-                default: cost += 5; notes.push_back(prefix + "'" + feature + "' dropped"); break;
-                }
+                if (feature == "c")
+                    return std::nullopt;
+                const auto known = dropped.find(feature);
+                cost += known != dropped.end() ? known->second.first : 5;
+                notes.push_back(prefix + (known != dropped.end() ? known->second.second : "'" + feature + "' dropped"));
             }
-            for (const auto feature : target.features)
+            for (const auto& feature : target.features)
             {
                 if (source.features.contains(feature))
                     continue;
-                switch (feature)
-                {
-                case 'n': cost += 1; break;
-                case 'x': cost += 2; break;
-                case 'v': cost += 4; break;
-                default: return std::nullopt;
-                }
+                const auto known = added.find(feature);
+                if (known == added.end())
+                    return std::nullopt;
+                cost += known->second;
             }
             return cost;
         }
@@ -125,13 +124,14 @@ namespace w2b::materials
                          const Rejections& rejected, bool layeredVertices)
         {
             const auto quoted = "'" + source.name + "'";
-            if (source.family == Family::other && source.unlit == "2d")
+            // BO1's grain_overlay draws its 2D texture with the same trivial program (pimp_shader_trivial_*)
+            if (source.family == Family::other && (source.unlit == "2d" || source.unlit == "grain_overlay"))
             {
                 const auto target = FirstCandidate(candidates, rejected, [](const Technique& candidate)
                     { return Unlit(candidate, Family::other, "trivial"); });
                 if (!target)
                     throw TechniqueError("no stock T6 HUD trivial technique set available for " + quoted);
-                return {target->name, 0, {"T4 2d -> T6 trivial HUD pass (same-asset reticle measurement)"}};
+                return {target->name, 0, {"source " + source.unlit + " -> T6 trivial HUD pass (same-asset reticle measurement)"}};
             }
             if (source.family == Family::model)
             {
@@ -147,6 +147,7 @@ namespace w2b::materials
                     {"sky_noncubemap", {"l_sm_r0c0", "non-cubemap sky model lit by the light grid"}},
                     {"objective", {"l_sm_r0c0", "objective technique lit by the light grid"}},
                     {"cooktorrance_sm", {"l_sm_r0c0n0s0", "cook-torrance approximated by lit_sm"}},
+                    {"cod7modelcloak_ck", {"l_sm_r0c0n0s0", "BO1 cloak model drawn lit, cloak transition dropped"}},
                     {"projected_decal_unlit", {"l_sm_t0c0", "projected decal drawn as alpha-tested model"}},
                     {"ambient_t0c0_sco", {"l_sm_t0c0", "ambient-only technique lit by the light grid"}}};
                 const auto match = fallback.find(source.unlit);

@@ -111,8 +111,8 @@ namespace w2b::pipeline
             uint16_t version = 0;
             if (raw.size() >= 2)
                 std::memcpy(&version, raw.data(), 2);
-            if (raw.size() < 4 || version != 17)
-                throw weapons::WeaponError("weapon sound notifications require a raw v17 animation");
+            if (raw.size() < 4 || !sound::IsRawXAnimVersion(version))
+                throw weapons::WeaponError("weapon sound notifications require a raw xanim of version 17 to 19");
             size_t start = 0, pos = 0;
             std::vector<std::pair<std::string, uint16_t>> notes;
             try

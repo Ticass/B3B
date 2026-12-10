@@ -4,6 +4,7 @@
 #include "Game/T6/BSP/BSP.h"
 #include "SearchPath/ISearchPath.h"
 #include "Utils/MemoryManager.h"
+#include <nlohmann/json_fwd.hpp>
 #include <utility>
 #include <vector>
 
@@ -35,7 +36,9 @@ namespace BSP
         void LoadSkyBox(const BSPData& projInfo, T6::GfxWorld& gfxWorld) const;
         void LoadDynEntData(T6::GfxWorld& gfxWorld) const;
         bool LoadOutdoors(T6::GfxWorld& gfxWorld) const;
-        void LoadSunData(T6::GfxWorld& gfxWorld) const;
+        [[nodiscard]] bool LoadSunData(T6::GfxWorld& gfxWorld) const;
+        static void LoadBlackOpsSun(const nlohmann::json& source, T6::GfxWorld& gfxWorld);
+        static void LoadWorldAtWarSun(const nlohmann::json& data, T6::GfxWorld& gfxWorld);
         void LoadWorldBounds(T6::GfxWorld& gfxWorld) const;
 
         MemoryManager& m_memory;

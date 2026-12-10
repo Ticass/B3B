@@ -10,7 +10,7 @@
 namespace w2b::physics
 {
     Json StageDynents(const Path& project, const Json& entries, const std::vector<Path>& roots,
-                      const PresetLookup& stock, std::string_view effectPrefix)
+                      const PresetLookup& stock, const EffectLookup& effects)
     {
         std::set<std::string> names;
         for (const auto& entity : entries)
@@ -30,7 +30,7 @@ namespace w2b::physics
             converted.push_back(std::move(output));
         }
         std::sort(converted.begin(), converted.end());
-        auto report = WriteDynents(project, entries, presets, effectPrefix);
+        auto report = WriteDynents(project, entries, presets, effects);
         report["physpresets"] = std::move(converted);
         return report;
     }

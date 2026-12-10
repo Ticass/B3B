@@ -32,12 +32,6 @@ namespace w2b::pipeline
                                               "scorebar_zom_3", "scorebar_zom_4", "scorebar_zom_long_1", "scorebar_zom_long_2",
                                               "scorebar_zom_long_3", "scorebar_zom_long_4"};
 
-        // wawassets._zone_rank
-        std::pair<int, std::string> ZoneRank(const std::string& zone)
-        {
-            return {StartsWith(zone, "nazi_zombie") ? 0 : StartsWith(zone, "localized") ? 2 : 1, zone};
-        }
-
         // wawhud.SourceFinder over assetresolve.Resolver(roots, stock)
         class SourceFinder
         {
@@ -134,7 +128,7 @@ namespace w2b::pipeline
                 std::vector<std::string> zones;
                 for (const auto& [zone, _] : stockRoots_)
                     zones.push_back(zone);
-                std::sort(zones.begin(), zones.end(), [](const std::string& a, const std::string& b) { return ZoneRank(a) < ZoneRank(b); });
+                std::sort(zones.begin(), zones.end(), [this](const std::string& a, const std::string& b) { return stock_->ZoneBefore(a, b); });
                 for (const auto& zone : zones)
                     out.push_back(stockRoots_.at(zone));
                 return out;
@@ -381,7 +375,9 @@ namespace w2b::pipeline
         }
         std::vector<std::vector<std::string>> glyphRows;
         std::vector<std::string> fonts;
-        for (const auto& [role, fontName] : std::vector<std::pair<std::string, std::string>>{{"objective", "fonts/objectiveFont"}, {"score", "fonts/normalFont"}})
+        // "objective" draws the weaponinfo texts, in the source game's stock weaponinfo font
+        const std::string weaponInfoFont(stock->game.weaponInfoFont);
+        for (const auto& [role, fontName] : std::vector<std::pair<std::string, std::string>>{{"objective", weaponInfoFont}, {"score", "fonts/normalFont"}})
         {
             try
             {

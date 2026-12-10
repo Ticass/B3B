@@ -34,7 +34,7 @@ namespace w2b::assets
             const auto repeated = std::ranges::unique(name, [](auto a, auto b) { return a == '/' && b == '/'; });
             name.erase(repeated.begin(), repeated.end());
         }
-        weapons::OutputName(kind, name);
+        weapons::OutputName(kind, std::string(kind == "material" ? MaterialId(name) : name));
         Path result;
         if (kind == "material")
             result = MaterialPath(name);

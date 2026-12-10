@@ -5,6 +5,7 @@
 #include "oat/oat_state.h"
 
 #include "Game/T4/T4.h"
+#include "Game/T5/T5.h"
 
 #include <nlohmann/json.hpp>
 
@@ -132,7 +133,10 @@ namespace w2b::oat
         const std::lock_guard guard(StateLock());
         const CapturedOutput quiet;
         auto out = nlohmann::ordered_json::object();
-        for (const auto* asset : Loaded(zone.fastfile, zone.searchPaths).Get().m_pools.PoolAssets<T4::AssetMenu>())
+        const auto& loaded = Loaded(zone.fastfile, zone.searchPaths);
+        if (!IsWorldAtWarZone<T5::AssetMenu>(loaded, "MENU"))
+            return out.dump();
+        for (const auto* asset : loaded.Get().m_pools.PoolAssets<T4::AssetMenu>())
         {
             if (asset->IsReference())
                 continue;

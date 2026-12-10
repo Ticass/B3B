@@ -60,7 +60,7 @@ namespace w2b::materials
                 return std::nullopt;
             const auto& name = technique.get_ref<const std::string&>();
             const auto relative = file.lexically_relative(stock);
-            const auto& directory = *relative.begin();
+            const path directory = *relative.begin(); // a copy: the iterator owns the element it yields
             const int rank = directory == "wpc" ? 0 : directory == "generated" ? 1 : 9;
             const auto textures = data.find("textures");
             return Candidate{name, files::Utf8(file), textures == data.end() ? 0 : textures->size(),

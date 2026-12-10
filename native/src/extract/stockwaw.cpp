@@ -15,7 +15,10 @@ namespace w2b::extract
 {
     namespace
     {
-        const std::string DUMP_ASSETS = "material,techniqueset,image,fx,xmodel,weapon,xanim,sound,loadedsound,rawfile,comworld,physpreset,snddriverglobals";
+        std::string DumpAssets(const source_game::SourceGame& game)
+        {
+            return "material,techniqueset,image,fx,xmodel,weapon,xanim," + std::string(game.soundAssetTypes) + ",rawfile,comworld,physpreset,snddriverglobals";
+        }
         const std::string DUMP_MARKER = ".waw2bo2_dump_v6_source_techniques";
 
         std::string Lower(std::string s)
@@ -32,11 +35,6 @@ namespace w2b::extract
             return fs::is_regular_file(p, e);
         }
 
-        int Rank(const std::string& zone)
-        {
-            return zone.rfind("nazi_zombie", 0) == 0 ? 0 : zone.rfind("localized", 0) == 0 ? 2 : 1;
-        }
-
         std::set<std::string> SplitComma(const std::string& text)
         {
             std::set<std::string> out;
@@ -46,13 +44,39 @@ namespace w2b::extract
         }
     } // namespace
 
-    StockWaw::StockWaw(fs::path wawRoot_, fs::path unlinker_, fs::path work_) : wawRoot(std::move(wawRoot_)), unlinker(std::move(unlinker_)), work(std::move(work_))
+    StockWaw::StockWaw(fs::path wawRoot_, fs::path unlinker_, fs::path work_)
+        : wawRoot(std::move(wawRoot_)), unlinker(std::move(unlinker_)), work(std::move(work_)), game(source_game::Detect(wawRoot))
     {
     }
 
-    fs::path StockWaw::ZoneDir() const
+    fs::path StockWaw::ZoneFile(const std::string_view zone) const
     {
-        return wawRoot / "zone" / "english";
+        return source_game::FindZone(game, wawRoot, zone);
+    }
+
+    bool StockWaw::IsStockZoneFile(const fs::path& file) const
+    {
+        return std::ranges::any_of(game.zoneFolders, [&](const std::string_view folder) { return file.parent_path() == wawRoot / folder; });
+    }
+
+    int StockWaw::ZoneRank(const std::string_view zone) const
+    {
+        return source_game::ZoneRank(game, zone);
+    }
+
+    bool StockWaw::ZoneBefore(const std::string_view left, const std::string_view right) const
+    {
+        return std::pair(ZoneRank(left), left) < std::pair(ZoneRank(right), right);
+    }
+
+    std::set<std::string> StockWaw::SoundNames() const
+    {
+        std::set<std::string> names;
+        for (const auto& [_, kinds] : index.items())
+            if (kinds.contains("sound"))
+                for (const auto& name : kinds["sound"])
+                    names.insert(name.get<std::string>());
+        return names;
     }
 
     void StockWaw::Load()
@@ -61,11 +85,14 @@ namespace w2b::extract
         const auto shared = work / "all2raw.json";
         if (IsFile(shared))
         {
+            std::set<std::string> zoneFolders;
+            for (const auto folder : game.zoneFolders)
+                zoneFolders.insert(Lower(std::string(folder)));
             const auto data = ReadJson(shared);
             for (const auto& [filename, entry] : data["zones"].items())
             {
                 const auto path = files::FromUtf8(filename);
-                if (Lower(files::Utf8(path.parent_path().filename())) == "english")
+                if (zoneFolders.contains(Lower(files::Utf8(path.parent_path()))))
                 {
                     const auto zone = files::Utf8(path.stem());
                     index[zone] = entry["index"];
@@ -87,9 +114,10 @@ namespace w2b::extract
         }
         std::vector<fs::path> zones;
         std::error_code e;
-        for (const auto& entry : fs::directory_iterator(ZoneDir(), e))
-            if (Lower(files::Utf8(entry.path().extension())) == ".ff")
-                zones.push_back(entry.path());
+        for (const auto folder : game.zoneFolders)
+            for (const auto& entry : fs::directory_iterator(wawRoot / folder, e))
+                if (Lower(files::Utf8(entry.path().extension())) == ".ff")
+                    zones.push_back(entry.path());
         std::sort(zones.begin(), zones.end(), [](const fs::path& a, const fs::path& b) { return Lower(Str(a)) < Lower(Str(b)); });
         util::Json out = util::Json::object();
         for (const auto& ff : zones)
@@ -130,7 +158,7 @@ namespace w2b::extract
         if (it == lookup.end())
             return {};
         auto zones = it->second;
-        std::sort(zones.begin(), zones.end(), [](const std::string& a, const std::string& b) { return std::pair(Rank(a), a) < std::pair(Rank(b), b); });
+        std::sort(zones.begin(), zones.end(), [this](const std::string& a, const std::string& b) { return ZoneBefore(a, b); });
         return zones;
     }
 
@@ -141,7 +169,7 @@ namespace w2b::extract
             const auto inputs = preparedSources.count(zone) ? preparedSources[zone] : util::Json::object();
             const bool unknown = !inputs.contains("assets") || inputs["assets"].is_null();
             const auto available = SplitComma(unknown ? std::string() : inputs["assets"].get<std::string>());
-            const auto requested = SplitComma(kind.value_or(DUMP_ASSETS));
+            const auto requested = SplitComma(kind.value_or(DumpAssets(game)));
             if (unknown || std::includes(available.begin(), available.end(), requested.begin(), requested.end()))
                 return prepared[zone];
             // recover only the requested asset types, retaining those already recovered
@@ -168,7 +196,7 @@ namespace w2b::extract
         {
             const auto log = work / files::FromUtf8(zone + ".log");
             const auto result = RunUnlinker({Str(unlinker), "--no-color", "--search-path", Str(wawRoot / "main"), "--image-format", "DDS", "--model-format", "GLTF",
-                                                    "--include-assets", DUMP_ASSETS, "--output-folder", Str(out), Str(ZoneDir() / files::FromUtf8(zone + ".ff"))});
+                                                    "--include-assets", DumpAssets(game), "--output-folder", Str(out), Str(ZoneFile(zone))});
             fs::create_directories(log.parent_path());
             files::WriteBytes(log, result.out);
             if (result.exitCode)

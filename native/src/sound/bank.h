@@ -55,6 +55,12 @@ namespace w2b::sound
     BankResult WriteT6Bank(const BankRequest& request);
     // sounds.default_reverb_mix(content_source)
     util::Json DefaultReverbMixOf(const std::filesystem::path& project);
-    // animnotes.notification_offset: where a raw v17 xanim's note count sits
+    // the raw xanim versions whose notes this module reads and writes: WaW's 17,
+    // IW's 18 and the 19 BO1 and BO2 share
+    constexpr bool IsRawXAnimVersion(const unsigned version)
+    {
+        return version >= 17 && version <= 19;
+    }
+    // animnotes.notification_offset: where a raw xanim's note count sits
     size_t NotificationOffsetOf(const std::string& raw);
 } // namespace w2b::sound

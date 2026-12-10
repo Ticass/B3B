@@ -30,12 +30,6 @@ namespace w2b::pipeline
 
     namespace
     {
-        // wawassets._zone_rank
-        std::pair<int, std::string> ZoneRank(const std::string& zone)
-        {
-            return {StartsWith(zone, "nazi_zombie") ? 0 : StartsWith(zone, "localized") ? 2 : 1, zone};
-        }
-
         std::string Fixed(const double v, const int digits)
         {
             char text[64];
@@ -101,7 +95,7 @@ namespace w2b::pipeline
         std::vector<fs::path> soundRoots = roots;
         {
             auto stockRoots = found.stockRoots;
-            std::sort(stockRoots.begin(), stockRoots.end(), [](const auto& a, const auto& b) { return ZoneRank(a.first) < ZoneRank(b.first); });
+            std::sort(stockRoots.begin(), stockRoots.end(), [stock](const auto& a, const auto& b) { return stock->ZoneBefore(a.first, b.first); });
             for (const auto& [_, root] : stockRoots)
                 soundRoots.push_back(root);
         }

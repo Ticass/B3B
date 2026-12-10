@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <optional>
 #include <stdexcept>
 
 namespace w2b::gsc::port::clientport
@@ -16,16 +17,26 @@ namespace w2b::gsc::port::clientport
 
     namespace
     {
-        const std::map<std::string, std::string> CLIENT_RUNTIME{
-            {"clientscripts\\_load", "BO2's clientscripts\\mp\\zombies\\_load starts the client VM"},
-            {"clientscripts\\_callbacks", "engine callbacks are answered by BO2's clientscripts\\mp\\_callbacks"},
+        // the source script that starts the client VM: BO2's client main already runs clientscripts\mp\zombies\_load,
+        // so a call into it is dropped wherever the source makes it (BO1 calls it from clientscripts\_zombiemode::main)
+        constexpr std::string_view CLIENT_VM_START = "clientscripts\\_load";
+        // source client scripts whose job BO2's runtime does: calls into them go to the BO2 script
+        const std::map<std::string, std::string, std::less<>> CLIENT_RUNTIME{
+            // BO2's clientscripts\mp\zombies\_load starts the client VM
+            {"clientscripts\\_load", "clientscripts\\mp\\_load"},
+            // T6's engine callbacks are answered by the zombies callbacks, the only ones a zombies game loads; they
+            // define the source's addcallback/callback registry (t6_script_api.json)
+            {"clientscripts\\_callbacks", "clientscripts\\mp\\zombies\\_callbacks"},
         };
         const std::map<std::pair<std::string, std::string>, std::string> CLIENT_MODULE_FUNCTIONS{{{"clientscripts\\_audio", "playloopat"}, "waw_playloopat"}};
         const std::map<std::string, std::string> CLIENT_METHODS{
-            {"setlightintensity", "waw_setlightintensity"}, {"getlightintensity", "waw_getlightintensity"}, {"haseyes", "waw_haseyes"}, {"delete", "waw_client_delete"}};
+            {"setlightintensity", "waw_setlightintensity"}, {"getlightintensity", "waw_getlightintensity"}, {"haseyes", "waw_haseyes"}, {"delete", "waw_client_delete"},
+            {"getorigin", "waw_client_getorigin"}, {"getlinkedent", "waw_client_getlinkedent"}};
         const std::map<std::string, std::string> CLIENT_BUILTINS{{"playsound", "waw_client_playsound"},
                                                                  {"setvolfog", "waw_client_setvolfog"},
                                                                  {"syncsystemstates", "waw_syncsystemstates"},
+                                                                 {"stopextracam", "waw_stopextracam"},
+                                                                 {"forcegamemodemappings", "waw_forcegamemodemappings"},
                                                                  {"updatedvarsfromprofile", "waw_updatedvarsfromprofile"},
                                                                  {"getsoundvolume", "waw_getsoundvolume"},
                                                                  {"getplayers", "waw_client_getplayers"},
@@ -45,9 +56,36 @@ namespace w2b::gsc::port::clientport
             return text.size() >= 2 ? text.substr(1, text.size() - 2) : std::string();
         }
 
+        // A client script's path below its clientscripts folder: WaW keeps them in clientscripts\, BO1 also
+        // in <folder>\clientscripts\ (character\clientscripts\c_zom_quad), whose folder stays in front.
+        std::optional<std::string> ClientRelative(const std::string& path)
+        {
+            const std::string folder(CLIENT_PREFIX);
+            if (StartsWith(path, folder))
+                return path.substr(folder.size());
+            const auto nested = path.find("\\" + folder);
+            if (nested == std::string::npos)
+                return std::nullopt;
+            return path.substr(0, nested + 1) + path.substr(nested + 1 + folder.size());
+        }
+
+        // a script the map's client scripts load, as opposed to BO2's own client scripts (clientscripts\mp\)
+        bool IsSourceClientScript(const std::string& path)
+        {
+            return !StartsWith(path, "clientscripts\\mp\\");
+        }
+
+        // BO1's client VM loads .csc only below clientscripts and character/clientscripts; any other script a
+        // client script names is its .gsc, as xmodelalias scripts are (Scr_LoadScript in the bo1-zombies
+        // decomp's clientscript/cscr_main.cpp).
+        std::string ClientExtension(const std::string& path)
+        {
+            return ClientRelative(path) ? ".csc" : ".gsc";
+        }
+
         std::string Ported(const std::string& path)
         {
-            return PORTED_PREFIX + path.substr(std::string(CLIENT_PREFIX).size());
+            return PORTED_PREFIX + ClientRelative(path).value_or(path);
         }
 
         std::set<std::string> ClientDeps(const Script& script)
@@ -60,7 +98,7 @@ namespace w2b::gsc::port::clientport
                     deps.insert(ClientNorm(*r.qualifier));
             std::set<std::string> out;
             for (const auto& d : deps)
-                if (StartsWith(d, CLIENT_PREFIX) && !StartsWith(d, "clientscripts\\mp\\"))
+                if (IsSourceClientScript(d))
                     out.insert(d);
             return out;
         }
@@ -218,7 +256,7 @@ namespace w2b::gsc::port::clientport
             if (seen.count(path))
                 continue;
             seen.insert(path);
-            const auto script = sources.Get(path, ".csc");
+            const auto script = sources.Get(path, ClientExtension(path));
             if (!script)
             {
                 report["missing"].push_back(path);
@@ -232,22 +270,24 @@ namespace w2b::gsc::port::clientport
         const auto target = [&](const std::string& raw)
         {
             const auto path = ClientNorm(raw);
-            if (!StartsWith(path, CLIENT_PREFIX) || StartsWith(path, "clientscripts\\mp\\"))
+            const bool loaded = std::ranges::find(order, path) != order.end();
+            if (!IsSourceClientScript(path) || (!loaded && !ClientRelative(path)))
                 return path;
             if (const auto s = staged.find(path); s != staged.end())
                 return s->second;
-            if (CLIENT_RUNTIME.count(path) || InList(report["missing"], path))
+            const auto runtime = CLIENT_RUNTIME.find(path);
+            if (runtime != CLIENT_RUNTIME.end() || InList(report["missing"], path))
             {
                 if (!InList(report["runtime"], path))
                     report["runtime"].push_back(path);
-                return "clientscripts\\mp\\" + path.substr(std::string(CLIENT_PREFIX).size());
+                return runtime != CLIENT_RUNTIME.end() ? runtime->second : "clientscripts\\mp\\" + *ClientRelative(path);
             }
             return Ported(path);
         };
         std::map<std::string, std::set<std::string>> defined;
         std::set<std::string> shadowed;
         for (const auto& path : order)
-            for (const auto& [name, _] : sources.Get(path, ".csc")->functions)
+            for (const auto& [name, _] : sources.Get(path, ClientExtension(path))->functions)
             {
                 defined[path].insert(name);
                 if (builtins.count(name))
@@ -257,7 +297,7 @@ namespace w2b::gsc::port::clientport
         VmCounts vm;
         for (const auto& path : order)
         {
-            const auto script = sources.Get(path, ".csc");
+            const auto script = sources.Get(path, ClientExtension(path));
             auto tokens = Tokenize(Emit(script->tokens));
             WrapIntegerLiterals(tokens);
             const auto refs = References(tokens);
@@ -265,10 +305,12 @@ namespace w2b::gsc::port::clientport
             std::set<std::pair<long long, long long>> statements;
             for (const auto& ref : refs)
             {
-                if (!main || !(main->bodyOpen < ref.index && ref.index < main->bodyClose) || ref.pointer)
+                if (ref.pointer)
                     continue;
+                const bool inMapMain = main && main->bodyOpen < ref.index && ref.index < main->bodyClose;
                 const auto qualifier = ref.qualifier ? std::optional<std::string>(ClientNorm(*ref.qualifier)) : std::nullopt;
-                if ((qualifier && skip.count(*qualifier)) || (!qualifier && Lower(ref.name) == "waitforclient"))
+                const bool startsVm = qualifier && *qualifier == CLIENT_VM_START;
+                if (startsVm || (inMapMain && ((qualifier && skip.count(*qualifier)) || (!qualifier && Lower(ref.name) == "waitforclient"))))
                     statements.insert(Statement(tokens, static_cast<long long>(ref.qualIndex ? *ref.qualIndex : ref.index)));
             }
             const Function* ownMain = script->Find("main");
@@ -364,7 +406,7 @@ namespace w2b::gsc::port::clientport
             for (long long i = 0; i < static_cast<long long>(tokens.size()); i++)
             {
                 auto& t = tokens[i];
-                if (t.kind == Kind::Path && StartsWith(ClientNorm(t.text), CLIENT_PREFIX))
+                if (t.kind == Kind::Path)
                     t.text = target(t.text);
                 else if (t.kind == Kind::Directive)
                 {
@@ -387,7 +429,7 @@ namespace w2b::gsc::port::clientport
                 report["vm_rules_skipped"].push_back(path + ": " + error.what());
                 ported = Tokenize(Emit(tokens));
             }
-            files::WriteText(outRoot / files::FromUtf8(Replace(Ported(path), "\\", "/") + ".csc"), std::string(PORT_HEADER) + " Source: " + path + ".csc\n" + Emit(ported));
+            files::WriteText(outRoot / files::FromUtf8(Replace(Ported(path), "\\", "/") + ".csc"), std::string(PORT_HEADER) + " Source: " + path + ClientExtension(path) + "\n" + Emit(ported));
             report["modules"].push_back(Ported(path));
         }
         report["events"] = std::vector<std::string>(events.begin(), events.end());

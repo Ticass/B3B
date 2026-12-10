@@ -19,7 +19,7 @@ namespace w2b::extract
         // files, and a generated "*a_b(…)" goes by "*a_b" (assets::MaterialPath)
         std::string Key(const std::string& name)
         {
-            auto key = name.starts_with('*') ? name.substr(0, name.find('(')) : name;
+            std::string key(assets::MaterialId(name));
             std::ranges::transform(key, key.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
             return key;
         }

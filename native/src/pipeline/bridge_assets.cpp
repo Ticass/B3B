@@ -1,17 +1,16 @@
 // The bridge stage's WaW asset passes (see bridge_assets.h).
 #include "bridge_assets.h"
 
-#include "assets/resolver.h"
 #include "bridge_images.h"
 #include "bridge_support.h"
 #include "core/asset_paths.h"
-#include "core/regex.h"
 #include "extract/cache.h"
-#include "extract/stockwaw.h"
 #include "extract/wawsource.h"
 #include "finish.h"
+#include "gsc/port/precached_weapons.h"
 #include "materials/donor_index.h"
 #include "materials_stage.h"
+#include "stock_resolver.h"
 #include "textures/dds.h"
 #include "weapons/stage.h"
 
@@ -46,32 +45,12 @@ namespace w2b::pipeline::bridge
             return std::nullopt;
         }
 
-        int ZoneRank(const std::string& zone)
-        {
-            return zone.starts_with("nazi_zombie") ? 0 : zone.starts_with("localized") ? 2 : 1;
-        }
-
         // assetresolve.Resolver.expand over the stock WaW zones
         assets::AssetGraph Expand(const std::vector<fs::path>& roots, extract::StockWaw* stock, const assets::AssetSet& requests)
         {
-            assets::StockLookup lookup;
-            assets::StockSounds sounds;
-            if (stock)
-            {
-                lookup = [stock](const assets::Asset& asset) { return stock->RootFor(asset.first, asset.second); };
-                sounds = [stock]
-                {
-                    std::set<std::string> names;
-                    for (const auto& [_, kinds] : stock->Index().items())
-                        if (kinds.contains("sound"))
-                            for (const auto& name : kinds["sound"])
-                                names.insert(name.get<std::string>());
-                    return names;
-                };
-            }
             try
             {
-                return assets::Expand(extract::ResourceRoot(), roots, requests, std::move(lookup), std::move(sounds));
+                return assets::Expand(extract::ResourceRoot(), roots, requests, ResolverStock(stock));
             }
             catch (const weapons::WeaponError& error)
             {
@@ -172,13 +151,8 @@ namespace w2b::pipeline::bridge
 
     Names EngineZoneWeapons(BridgeReport& report, std::vector<fs::path>& roots, const fs::path& projectRoot, const Names& compiled, extract::StockWaw& stock)
     {
-        // later zones override earlier ones: the newest first
-        static const std::vector<std::string> zones{"patch", "common", "code_post_gfx"};
-        static const regex::Regex call("precacheitem\\s*\\(\\s*\"([^\"\\n]+)\"", regex::IGNORECASE);
-        Names named;
-        for (const auto& file : files::GlobSuffix(projectRoot / "maps/mp/waw", ".gsc"))
-            for (const auto& row : call.FindAll(files::ReadText(file)))
-                named.insert(mod::Lower(row[0]));
+        const auto& zones = stock.game.baseZones;
+        const Names named = gsc::port::PrecachedWeapons(projectRoot, "maps/mp/waw");
         Names known;
         for (const auto& name : compiled)
             known.insert(mod::Lower(name));
@@ -189,17 +163,19 @@ namespace w2b::pipeline::bridge
             if (known.contains(name))
                 continue;
             const auto defining = stock.ZonesDefining("weapon", name);
-            const auto zone = std::ranges::find_if(zones, [&](const std::string& z) { return std::ranges::find(defining, z) != defining.end(); });
+            const auto zone = std::ranges::find_if(zones, [&](const std::string_view z) { return std::ranges::find(defining, z) != defining.end(); });
             if (zone == zones.end())
                 continue;
-            const auto root = stock.Dump(*zone, "weapon,xanim,xmodel");
+            const std::string zoneName(*zone);
+            const auto root = stock.Dump(zoneName, "weapon,xanim,xmodel");
             if (std::ranges::find(roots, root) == roots.end())
                 roots.push_back(root);
             out.insert(name);
-            sources.push_back(name + " (" + *zone + ".ff)");
+            sources.push_back(name + " (" + zoneName + ".ff)");
         }
         if (!sources.empty())
-            report.Warn("ENGINE_ZONE_WEAPONS " + mod::Join(sources, ", ") + ": precached by the map's scripts, from the zones WaW always loads");
+            report.Warn("ENGINE_ZONE_WEAPONS " + mod::Join(sources, ", ") + ": precached by the map's scripts, from the zones " + std::string(stock.game.title) +
+                        " always loads");
         return out;
     }
 
@@ -308,7 +284,7 @@ namespace w2b::pipeline::bridge
             }
             dependencies.push_back(std::move(node));
         }
-        std::ranges::stable_sort(stockRoots, {}, [](const auto& hit) { return std::pair{ZoneRank(hit.first), std::string_view(hit.first)}; });
+        std::ranges::stable_sort(stockRoots, {}, [stock](const auto& hit) { return std::pair{stock->ZoneRank(hit.first), std::string_view(hit.first)}; });
         std::vector<fs::path> widened;
         std::set<std::string> seen;
         const auto add = [&](const fs::path& root)

@@ -1,12 +1,20 @@
 // The script front end: T4's grammar and the VM rules (docs/T4_SCRIPT_LANGUAGE.md).
 #include "gsc/ast.h"
 #include "core/files.h"
+#include "gsc/port/clientport.h"
 #include "gsc/port/link_check.h"
+#include "gsc/port/precached_weapons.h"
+#include "extract/cache.h"
+#include "gsc/port/api.h"
+#include "gsc/port/generators.h"
+#include "gsc/port/rewrites.h"
+#include "gsc/port/sources.h"
 #include "gsc/port/types.h"
 #include "gsc/port/vm_rules.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <set>
 #include <string>
 
 using namespace w2b::gsc;
@@ -192,4 +200,99 @@ TEST_CASE("what T6 would not resolve is reported", "[gsc]")
     CHECK(port::LinkCheck(root, api).size() == 8);
     CHECK(port::LinkCheck(root, api, {"maps\\b"}).empty());
     fs::remove_all(root);
+}
+
+TEST_CASE("client scripts in a folder's clientscripts port beside the map's", "[gsc]")
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::temp_directory_path() / "w2b_client_folder_test";
+    fs::remove_all(root);
+    w2b::files::WriteText(root / "clientscripts" / "zm_test.csc", "main()\n{\n\tcharacter\\clientscripts\\c_zom::register_gibs();\n}\n");
+    w2b::files::WriteText(root / "character" / "clientscripts" / "c_zom.csc", "register_gibs()\n{\n\tmodels = xmodelalias\\c_zom_body::main();\n}\n");
+    w2b::files::WriteText(root / "xmodelalias" / "c_zom_body.gsc", "main()\n{\n\ta[0] = \"c_zom_body\";\n\treturn a;\n}\n");
+    port::Sources sources({root}, {}, std::nullopt, {});
+    const auto report = w2b::gsc::port::clientport::PortMapClient(sources, "zm_test", root / "out", {}, {}, {});
+    CHECK(fs::exists(root / "out" / "clientscripts" / "mp" / "waw" / "character" / "c_zom.csc"));
+    const auto entry = w2b::files::ReadText(root / "out" / "clientscripts" / "mp" / "waw" / "zm_test.csc");
+    CHECK(entry.find("clientscripts\\mp\\waw\\character\\c_zom::register_gibs") != std::string::npos);
+    CHECK(fs::exists(root / "out" / "clientscripts" / "mp" / "waw" / "xmodelalias" / "c_zom_body.csc"));
+    CHECK(report["missing"].empty());
+    fs::remove_all(root);
+}
+
+TEST_CASE("calls into the source client callbacks reach BO2's zombies callbacks", "[gsc]")
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::temp_directory_path() / "w2b_client_callbacks_test";
+    fs::remove_all(root);
+    w2b::files::WriteText(root / "clientscripts" / "zm_test.csc", "main()\n{\n\tclientscripts\\_zombiemode::main();\n}\nregister()\n{\n\tclientscripts\\_callbacks::AddCallback( \"on_player_connect\", ::f );\n}\nf( n )\n{\n}\n");
+    w2b::files::WriteText(root / "clientscripts" / "_zombiemode.csc", "main()\n{\n\tclientscripts\\_load::main();\n\tlevel.ready = 1;\n}\n");
+    port::Sources sources({root}, {}, std::nullopt, {});
+    w2b::gsc::port::clientport::PortMapClient(sources, "zm_test", root / "out", {}, {}, {});
+    const auto entry = w2b::files::ReadText(root / "out" / "clientscripts" / "mp" / "waw" / "zm_test.csc");
+    CHECK(entry.find("clientscripts\\mp\\zombies\\_callbacks::AddCallback") != std::string::npos);
+    // BO2's client main starts the VM: the source's start is dropped wherever it is made
+    const auto zombiemode = w2b::files::ReadText(root / "out" / "clientscripts" / "mp" / "waw" / "_zombiemode.csc");
+    CHECK(zombiemode.find("_load::main();") == std::string::npos);
+    CHECK(zombiemode.find("level.ready = 1;") != std::string::npos);
+    fs::remove_all(root);
+}
+
+TEST_CASE("a % before a name is an animation reference unless it follows an operand", "[gsc]")
+{
+    const auto tokens = Tokenize("f() { if ( a == %bar_bend || a == %tear ) b = c % d; return %idle; e = g() % h; }");
+    CHECK(port::AnimationNames(tokens) == std::set<std::string>{"bar_bend", "tear", "idle"});
+}
+
+TEST_CASE("a ported source trap script stops BO2's traps in the owned bootstraps", "[gsc]")
+{
+    namespace fs = std::filesystem;
+    w2b::gsc::port::SetCompatDir(w2b::extract::ResourceRoot() / "src/waw2bo2/compat");
+    const auto root = fs::temp_directory_path() / "w2b_preserved_inits_test";
+    fs::remove_all(root);
+    const auto server = root / "maps" / "mp" / "waw" / "_waw2bo2_zm.gsc";
+    const auto client = root / "clientscripts" / "mp" / "waw" / "_waw2bo2_zm.csc";
+    w2b::files::WriteText(root / "maps" / "mp" / "waw" / "_zombiemode_traps.gsc", "init()\n{\n}\n");
+    w2b::files::WriteText(server, "init()\n{\n    maps\\mp\\zombies\\_zm_traps::init();\n    maps\\mp\\zombies\\_zm_weapons::init();\n}\n");
+    w2b::files::WriteText(client, "init()\n{\n    clientscripts\\mp\\zombies\\_zm_traps::init();\n}\n");
+    const auto main = root / "maps" / "mp" / "map.gsc";
+    w2b::files::WriteText(main, "main()\n{\n}\n");
+    const auto removed = w2b::gsc::port::DropPreservedTemplateInits(main, root, root / "clientscripts" / "mp" / "map.csc");
+    CHECK(removed.size() == 2);
+    CHECK(w2b::files::ReadText(server) == "init()\n{\n    maps\\mp\\zombies\\_zm_weapons::init();\n}\n");
+    CHECK(w2b::files::ReadText(client) == "init()\n{\n}\n");
+    fs::remove_all(root);
+}
+
+TEST_CASE("a BO1 spawn loop gives a solo player a random character and its arms")
+{
+    w2b::gsc::port::SetCompatDir(w2b::extract::ResourceRoot() / "src/waw2bo2/compat");
+    const auto bo1 = w2b::gsc::port::CharactersSource(true, "maps__zombiemode_load__player_set_viewmodel");
+    const auto give = bo1.substr(bo1.find("give()"));
+    const auto random = give.find("self.zm_random_char = randomint( 4 );");
+    const auto model = give.find("::give_model( self.pers[\"class\"] );");
+    const auto arms = give.find("maps\\mp\\waw\\_waw2bo2_core::maps__zombiemode_load__player_set_viewmodel( self.zm_random_char );");
+    REQUIRE(random != std::string::npos);
+    REQUIRE(model != std::string::npos);
+    REQUIRE(arms != std::string::npos);
+    CHECK((random < model && model < arms));
+    const auto waw = w2b::gsc::port::CharactersSource(true);
+    CHECK(waw.find("zm_random_char") == std::string::npos);
+    CHECK(waw.find("::give_model( self.pers[\"class\"] );") != std::string::npos);
+}
+
+TEST_CASE("weapons named to a function that precaches its parameter are precached weapons")
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::temp_directory_path() / "w2b_precached_weapons";
+    fs::create_directories(root / "maps/mp/waw");
+    w2b::files::WriteText(root / "maps/mp/waw/_loadout.gsc",
+                          "add_weapon( weapon_name, options )\n{\n    maps\\mp\\waw\\_waw2bo2_compat::waw_precacheitem( weapon_name );\n}\n"
+                          "add_and_switch( name )\n{\n    add_weapon( name );\n}\n");
+    w2b::files::WriteText(root / "maps/mp/waw/zombie_map.gsc",
+                          "main()\n{\n    maps\\mp\\waw\\_loadout::add_weapon( \"M1911_zm\" );\n    maps\\mp\\waw\\_loadout::add_and_switch( \"ray_gun_zm\" );\n"
+                          "    precacheitem( \"frag_grenade_zm\" );\n    iprintln( \"not_a_weapon\" );\n    maps\\mp\\waw\\_loadout::add_weapon( level.w );\n}\n");
+    const auto weapons = w2b::gsc::port::PrecachedWeapons(root, "maps/mp/waw");
+    fs::remove_all(root);
+    CHECK(weapons == std::set<std::string>{"m1911_zm", "ray_gun_zm", "frag_grenade_zm"});
 }

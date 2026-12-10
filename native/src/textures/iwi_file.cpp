@@ -1,4 +1,4 @@
-#include "textures/iwi6.h"
+#include "textures/iwi_file.h"
 
 #include "textures/iwi.h"
 
@@ -19,17 +19,23 @@ namespace w2b::textures
         }
     }
 
-    std::optional<Iwi6Header> ReadIwi6(std::string_view blob)
+    std::optional<IwiFileHeader> ReadIwiFile(std::string_view blob)
     {
-        if (blob.size() < 28 || !blob.starts_with("IWi\x06"))
+        std::size_t dataOffset = 0;
+        if (blob.starts_with("IWi\x06"))
+            dataOffset = 28;
+        else if (blob.starts_with("IWi\x0d"))
+            dataOffset = 48;
+        if (!dataOffset || blob.size() < dataOffset)
             return std::nullopt;
-        return Iwi6Header{static_cast<unsigned char>(blob[4]), static_cast<unsigned char>(blob[5]),
-                          Read16(blob, 6), Read16(blob, 8), Read16(blob, 10)};
+        return IwiFileHeader{static_cast<unsigned char>(blob[4]), static_cast<unsigned char>(blob[5]),
+                             Read16(blob, 6), Read16(blob, 8), Read16(blob, 10), dataOffset};
     }
 
-    bool IsWaveletIwi6(std::string_view blob)
+    bool IsWaveletIwi(std::string_view blob)
     {
-        return blob.size() >= 5 && blob.starts_with("IWi\x06") && blob[4] >= 6 && blob[4] <= 10;
+        const auto header = ReadIwiFile(blob);
+        return header && header->format >= 6 && header->format <= 10;
     }
 
     std::string PackDdsHeader(const DdsHeader& header)
@@ -50,9 +56,9 @@ namespace w2b::textures
         return result;
     }
 
-    std::optional<std::string> CompressedIwi6ToDds(std::string_view blob)
+    std::optional<std::string> CompressedIwiToDds(std::string_view blob)
     {
-        const auto header = ReadIwi6(blob);
+        const auto header = ReadIwiFile(blob);
         if (!header || (header->flags & (cubemap | volumeMap)) || header->depth != 1)
             return std::nullopt;
         unsigned fourcc = 0;
@@ -71,7 +77,7 @@ namespace w2b::textures
         for (; mips < count; ++mips)
         {
             const auto size = MipSize(static_cast<Format>(header->format), header->width, header->height, 1, mips);
-            if (size > end - 28)
+            if (size > end - header->dataOffset)
                 break;
             end -= size;
             levels[mips] = blob.substr(end, size);

@@ -10,7 +10,9 @@
 
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -53,4 +55,19 @@ namespace w2b::oat
 
     // the zone, loaded once and kept while it fits the memory budget
     LoadedZone& Loaded(const std::filesystem::path& fastfile, const std::vector<std::filesystem::path>& searchPaths);
+
+    // For a reader that knows only World at War's layout of an asset type:
+    // whether the zone is World at War's. A Black Ops zone holding such assets
+    // (BlackOpsAsset, its T5 type) throws, naming the first, rather than having
+    // it read with the wrong layout.
+    template<typename BlackOpsAsset> bool IsWorldAtWarZone(const LoadedZone& loaded, const std::string_view kind)
+    {
+        const auto& zone = loaded.Get();
+        if (zone.m_game_id == GameId::T4)
+            return true;
+        for (const auto* asset : zone.m_pools.PoolAssets<BlackOpsAsset>())
+            if (!asset->IsReference())
+                throw std::runtime_error("UNSUPPORTED_" + std::string(kind) + " " + asset->m_name + " in " + zone.m_name + ": only World at War's layout is read");
+        return false;
+    }
 } // namespace w2b::oat

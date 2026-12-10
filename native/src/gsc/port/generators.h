@@ -34,8 +34,11 @@ namespace w2b::gsc::port
     std::string Bo2WeaponsSource(const std::set<std::string>& weapons = {});
     bool HasWawAppearance(Sources& sources);
     bool HasWawGiveLoadout(Sources& sources);
-    // giveLoadout: the map's _loadout has give_loadout, which runs where T6 gives the start weapon
-    std::string CharactersSource(bool giveLoadout);
+    // BO1's zombie spawn loop (_zombiemode_load::onPlayerSpawned), which WaW's _load has no counterpart of
+    inline constexpr const char* ZOMBIE_SPAWN_LOOP = "maps\\_zombiemode_load";
+    // giveLoadout: the map's _loadout has give_loadout, which runs where T6 gives the start weapon.
+    // setViewmodel: the extracted ZOMBIE_SPAWN_LOOP player_set_viewmodel, when the source game has one.
+    std::string CharactersSource(bool giveLoadout, const std::optional<std::string>& setViewmodel = std::nullopt);
     std::optional<std::pair<std::string, std::set<std::string>>> WawPackAPunchSource(const std::string& source, const std::string& path);
     std::string TeslaCallbackSource(const std::map<std::string, std::string>& entries);
     std::string WeaponsSource(const Registration& registration, const std::vector<std::string>& melee = {});

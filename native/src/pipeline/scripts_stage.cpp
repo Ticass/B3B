@@ -59,11 +59,6 @@ namespace w2b::pipeline
             return out;
         }
 
-        int ZoneRank(const std::string& zone)
-        {
-            return StartsWith(zone, "nazi_zombie") ? 0 : StartsWith(zone, "localized") ? 2 : 1;
-        }
-
         // assetresolve.Resolver: find and roots (source roots, then the stock dumps used)
         class Resolver
         {
@@ -103,7 +98,7 @@ namespace w2b::pipeline
                 std::vector<std::string> zones;
                 for (const auto& [z, _] : stockRoots)
                     zones.push_back(z);
-                std::sort(zones.begin(), zones.end(), [](const std::string& a, const std::string& b) { return std::pair(ZoneRank(a), a) < std::pair(ZoneRank(b), b); });
+                std::sort(zones.begin(), zones.end(), [this](const std::string& a, const std::string& b) { return stock_->ZoneBefore(a, b); });
                 for (const auto& z : zones)
                     out.push_back(stockRoots.at(z));
                 return out;

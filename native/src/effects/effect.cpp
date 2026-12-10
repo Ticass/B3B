@@ -56,12 +56,14 @@ namespace w2b::effects
 
     Dependencies FindDependencies(const util::Json& source)
     {
+        const auto& format = FormatOf(source);
         Dependencies deps;
         for (const auto& element : source.at("elemDefs"))
         {
             for (const auto name : linkedEffects)
                 AddField(deps.effects, element, name);
-            const bool isTrail = element.at("elemType") == sourceTrail;
+            AddField(deps.effects, element, "effectAttached");
+            const bool isTrail = element.at("elemType") == format.trail;
             for (const auto& visual : element.at("visuals"))
             {
                 AddField(deps.effects, visual, "effect");
@@ -112,9 +114,8 @@ namespace w2b::effects
 
     ConvertedEffect ConvertEffect(const util::Json& source, const MaterialNames& materials)
     {
-        const auto name = source.value("name", Json{});
-        if (source.value("_type", Json{}) != "waw2bo2_fx" || source.value("_game", Json{}) != "T4")
-            throw EffectError((name.is_string() ? name.get<std::string>() : "None") + ": not a T4 waw2bo2_fx dump");
+        const auto& format = FormatOf(source);
+        const auto name = source.at("name");
         const auto& sourceName = name.get_ref<const std::string&>();
         ConvertedEffect effect;
         auto elements = Json::array();
@@ -122,16 +123,16 @@ namespace w2b::effects
         auto convertedFlags = flags & 1u;
         for (const auto& element : source.at("elemDefs"))
         {
-            auto converted = ConvertElement(element, materials, effect.notes, std::format("{} elem {}", sourceName, elements.size()));
+            auto converted = ConvertElement(element, format, materials, effect.notes, std::format("{} elem {}", sourceName, elements.size()));
             convertedFlags |= typeFlags.at(converted.at("elemType").get<std::size_t>());
             if (converted.at("lightingFrac").get<double>() > 0)
                 convertedFlags |= 1;
             elements.push_back(std::move(converted));
         }
         if (const auto unknown = flags & ~1u)
-            effect.notes.push_back(std::format("{}: unknown T4 effect flag bits 0x{:x} dropped", sourceName, unknown));
+            effect.notes.push_back(std::format("{}: unknown {} effect flag bits 0x{:x} dropped", sourceName, format.game, unknown));
         auto& out = effect.asset;
-        out = {{"_type", "waw2bo2_fx"}, {"_game", "T6"}, {"_version", 1}, {"_source", {{"game", "T4"}, {"name", name}}},
+        out = {{"_type", "waw2bo2_fx"}, {"_game", "T6"}, {"_version", 1}, {"_source", {{"game", format.game}, {"name", name}}},
                {"name", std::string(outputPrefix) + sourceName}, {"flags", convertedFlags},
                {"efPriority", source.at("efPriority")}, {"elemDefCountLooping", source.at("elemDefCountLooping")},
                {"elemDefCountOneShot", source.at("elemDefCountOneShot")}, {"elemDefCountEmission", source.at("elemDefCountEmission")},

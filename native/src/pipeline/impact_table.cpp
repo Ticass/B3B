@@ -72,7 +72,7 @@ namespace w2b::pipeline
         };
         std::ranges::stable_sort(zones, {}, order);
         if (stock)
-            zones.push_back(stock->ZoneDir() / "common.ff");
+            zones.push_back(stock->ZoneFile("common"));
         for (const auto& zone : zones)
         {
             if (!mod::IsFile(zone))

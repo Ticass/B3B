@@ -7,6 +7,7 @@
 #include "core/files.h"
 #include "core/hash.h"
 #include "core/process.h"
+#include "core/source_game.h"
 #include "core/timeline.h"
 #include "extract/stock.h"
 #include "finish.h"
@@ -221,6 +222,12 @@ namespace w2b::pipeline
             }
         }
 
+        // the OAT engine of the game the map comes from
+        std::string SourceEngine(const l::Settings& settings)
+        {
+            return std::string(source_game::Detect(l::Path(settings.waw)).engine);
+        }
+
         std::string Describe(const std::exception& error)
         {
             if (const auto* step = dynamic_cast<const StepError*>(&error))
@@ -261,7 +268,7 @@ namespace w2b::pipeline
             }
             const auto waw = l::Path(settings.waw), bo2 = l::Path(settings.bo2);
             const auto t4 = l::Path(settings.t4) / "Unlinker.exe", t6 = l::Path(settings.t6) / "Unlinker.exe";
-            const auto wawraw = extract::Ready(waw, t4, caches.waw, "T4");
+            const auto wawraw = extract::Ready(waw, t4, caches.waw, SourceEngine(settings));
             const auto stock = extract::Ready(bo2, t6, caches.bo2, "T6");
             const auto& stage = paths.stage;
             const auto& mod = paths.mod;
@@ -476,7 +483,7 @@ namespace w2b::pipeline
         int LockedBuild(const l::Settings& settings, const BuildOptions& options, const l::CachePaths& caches)
         {
             for (const auto& [game, tool, cache, engine] :
-                 {std::tuple{l::Path(settings.waw), l::Path(settings.t4) / "Unlinker.exe", caches.waw, std::string("T4")},
+                 {std::tuple{l::Path(settings.waw), l::Path(settings.t4) / "Unlinker.exe", caches.waw, SourceEngine(settings)},
                   std::tuple{l::Path(settings.bo2), l::Path(settings.t6) / "Unlinker.exe", caches.bo2, std::string("T6")}})
                 try
                 {

@@ -3,7 +3,7 @@
 #include "core/files.h"
 #include "core/text.h"
 #include "textures/dds.h"
-#include "textures/iwi6.h"
+#include "textures/iwi_file.h"
 
 #include <algorithm>
 #include <windows.h>
@@ -175,7 +175,7 @@ namespace w2b::textures
         }
         const auto samePixels = [&](Source copy)
         {
-            const auto dds = CompressedIwi6ToDds(Read(copy));
+            const auto dds = CompressedIwiToDds(Read(copy));
             return dds && ReadDds(*dds).payload == pixels;
         };
         return !samePixels(copies.front()) && std::ranges::any_of(copies.subspan(1), samePixels);
@@ -219,12 +219,12 @@ namespace w2b::textures
         const auto& hit = found->second.front();
         const auto& archive = archives_[hit.archive];
         const auto blob = Read(hit);
-        auto plain = CompressedIwi6ToDds(blob);
-        const bool wavelet = !plain && IsWaveletIwi6(blob);
+        auto plain = CompressedIwiToDds(blob);
+        const bool wavelet = !plain && IsWaveletIwi(blob);
         if (!plain && !wavelet)
             return {};
         if (wavelet && (!binary_ || !fs::is_regular_file(*binary_)))
-            throw TextureError("wavelet image needs WaW bin/AssetViewer.exe (--waw-mod-tools)");
+            throw TextureError("wavelet image needs a binary holding the wavelet code books (BO1: BlackOps.exe; WaW: the Mod Tools' bin/AssetViewer.exe, --waw-mod-tools)");
         const auto path = Destination(root_, stem, wavelet);
         if (wavelet)
         {

@@ -11,9 +11,12 @@ namespace w2b::weapons
     {
         constexpr std::size_t AnimatedLodVertices = 32767;
         constexpr std::size_t RigidLodVertices = 65535;
-        // T4 xmodel flags bits 4-7: the GDT "cosmetic" level (0-15), read only by WaW's
-        // r_cosmeticCullMin/Max load culling; T6 has no cosmetic culling, so the level is dropped
-        constexpr std::uint64_t CosmeticFlags = 0xF0;
+        // Source xmodel flags that change nothing T6 draws, so they are dropped:
+        // - T4 bits 4-7: the GDT "cosmetic" level (0-15), read only by WaW's r_cosmeticCullMin/Max load culling.
+        // - T5 0x80000: XModelLoad (BlackOps.exe sub_877320) sets it on a model whose LOD distances it
+        //   generated; the zone carries the generated distances.
+        // - T5 0x40000, 0x100000: no BlackOps.exe code tests them on an XModel (flags at +0xE4).
+        constexpr std::uint64_t DroppedFlags = 0xF0 | 0x40000 | 0x80000 | 0x100000;
 
         struct Lod
         {
@@ -208,8 +211,8 @@ namespace w2b::weapons
         const auto flags = model.find("flags");
         if (flags == model.end() || !Truthy(*flags))
             return;
-        if (!flags->is_number_unsigned() || (flags->get<std::uint64_t>() & ~CosmeticFlags) != 0)
-            throw WeaponError("nonzero T4 xmodel flags need measured T6 translation");
+        if (!flags->is_number_unsigned() || (flags->get<std::uint64_t>() & ~DroppedFlags) != 0)
+            throw WeaponError("xmodel flags " + flags->dump() + " need measured T6 translation");
         *flags = 0;
     }
 

@@ -1536,8 +1536,16 @@ source_chases( rise_result )
 {respawn_body}
 {scripted})GSC";
 
+        // WaW reaches the map's check_for_valid_spawn_near_team only from
+        // spectator_respawn, its revivee a spectator its is_player_valid skips.
+        // T6's onspawnplayer also asks on a first spawn, the player already
+        // playing (so counted, at its pre-spawn origin) and player_initialized
+        // still unset: there WaW placed the player on initial_spawn_points,
+        // the initial_spawn structs BO2 falls back to.
         constexpr std::string_view RESPAWN_TEMPLATE = R"GSC(source_respawn( player, return_struct )
 {{
+    if ( !isdefined( player.player_initialized ) )
+        return undefined;
     origin = {respawn_function}( player );
     if ( !isdefined( origin ) || !isdefined( return_struct ) || !return_struct )
         return origin;

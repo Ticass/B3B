@@ -215,6 +215,11 @@ namespace w2b::materials
         to.colorWriteAlpha = from.colorWriteAlpha;
     }
 
+    bool IsT6AlphaTest(std::string_view test)
+    {
+        return test == "disabled" || test == "gt0" || test == "ge128";
+    }
+
     bool SameBlendState(const T6StateBits& a, const T6StateBits& b)
     {
         auto copy = a;

@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -17,6 +18,15 @@ namespace w2b::assets
     using StockRoot = std::pair<std::string, Path>;
     using StockLookup = std::function<std::optional<StockRoot>(const Asset&)>;
     using StockSounds = std::function<std::set<std::string>()>;
+    using StockZoneRank = std::function<int(std::string_view zone)>;
+
+    // What the closure may read from the stock game; an unset member means none.
+    struct Stock
+    {
+        StockLookup lookup;
+        StockSounds sounds;
+        StockZoneRank zoneRank; // orders the stock roots the closure used
+    };
 
     Path SourcePath(const Asset& asset);
     Path FindFile(const Path& root, const Path& relative, bool loadedSound);
@@ -32,6 +42,5 @@ namespace w2b::assets
     // Stock dumps may expand lazily during traversal. The provider returns the
     // generation that actually contains the requested type. base: the converter's
     // resource root (the OAT field headers).
-    AssetGraph Expand(const Path& base, const std::vector<Path>& sourceRoots, const AssetSet& requests, StockLookup lookup = {},
-                      StockSounds sounds = {});
+    AssetGraph Expand(const Path& base, const std::vector<Path>& sourceRoots, const AssetSet& requests, Stock stock = {});
 }

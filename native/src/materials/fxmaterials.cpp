@@ -55,9 +55,13 @@ namespace w2b::materials
             for (const char* t : {"zfeather", "falloff", "eyeoffset", "outdoor", "add"})
                 if (tokens.count(t))
                     feats.insert(t);
+            // BO1's "spot" techsets light the effect by the active spot light: their emissive techniques bind
+            // material.spotLightWeight (raw/pimp/techsets/effect_zfeather_spot.techset), the argument of T6's spotlight
+            if (tokens.count("spot"))
+                feats.insert("spotlight");
             if (tokens.count("nofog"))
                 extra.insert("nofog");
-            static const std::set<std::string> known{"effect", "particle", "cloud", "distortion", "scale", "zfeather", "falloff", "eyeoffset", "outdoor", "add", "nofog", "blend"};
+            static const std::set<std::string> known{"effect", "particle", "cloud", "distortion", "scale", "zfeather", "falloff", "eyeoffset", "outdoor", "add", "nofog", "blend", "spot"};
             std::set<std::string> unknown;
             for (const auto& t : tokens)
                 if (!known.count(t))
@@ -126,8 +130,11 @@ namespace w2b::materials
         {
             if (blendOp == "disabled")
                 return "opaque";
+            // BO2 authors each effect pixel shader for its blend: one/one donors weight colour by the texture's
+            // alpha in the shader (ps particlecloud_c6c75f18), srcalpha/one donors leave it to the blend
+            // (ps particlecloud_2993ad3b), so the two additive blends are different classes
             if (dst == "one")
-                return "add";
+                return src == "one" ? "add" : src + "/one";
             if (dst == "invsrcalpha")
                 return src == "one" ? "premult" : "blend";
             if (src == "destcolor" || src == "zero" || dst == "srccolor")

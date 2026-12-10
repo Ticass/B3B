@@ -163,3 +163,66 @@ TEST_CASE("JSON documents match by content", "[parity]")
         CHECK(a == b);
     }
 }
+
+#include "materials/material.h"
+
+namespace
+{
+    w2b::materials::WawTexture SourceTexture(std::string name, std::string semantic, std::string image)
+    {
+        w2b::materials::WawTexture texture;
+        texture.name = std::move(name);
+        texture.semantic = std::move(semantic);
+        texture.image = std::move(image);
+        return texture;
+    }
+} // namespace
+
+TEST_CASE("a donor slot binds the only source texture of its semantic", "[materials]")
+{
+    w2b::materials::T6Material donor;
+    donor.techniqueSet = "mc_lit_sm_t0c0";
+    donor.textures.push_back({"colorMap", {}, {}, {}, "colorMap", false, {}, ",$white"});
+    w2b::materials::WawMaterial source;
+    source.techniqueSet = "mc_sw4_3d_char_skin";
+    source.textures = {SourceTexture("Diffuse_MapSampler", "colorMap", "head_c"), SourceTexture("Normal_Map", "normalMap", "head_n"),
+                       SourceTexture("Detail_Map", "normalMap", "pores")};
+    std::vector<std::string> notes;
+    const auto built = w2b::materials::BuildMaterial(source, donor, notes);
+    REQUIRE(built.textures.size() == 1);
+    CHECK(built.textures[0].image == "head_c");
+    CHECK(notes.size() == 2); // the semantic binding, and both unbound normal maps
+}
+
+TEST_CASE("a donor slot whose semantic several source textures share stays unbound", "[materials]")
+{
+    w2b::materials::T6Material donor;
+    donor.textures.push_back({"normalMap", {}, {}, {}, "normalMap", false, {}, ",$identitynormalmap"});
+    w2b::materials::WawMaterial source;
+    source.techniqueSet = "mc_sw4_3d_char_skin";
+    source.textures = {SourceTexture("Normal_Map", "normalMap", "head_n"), SourceTexture("Detail_Map", "normalMap", "pores")};
+    std::vector<std::string> notes;
+    const auto built = w2b::materials::BuildMaterial(source, donor, notes);
+    CHECK(built.textures[0].image == ",$identitynormalmap");
+}
+
+#include "materials/techsets.h"
+
+#include <algorithm>
+
+TEST_CASE("BO1 layer tokens with two-letter features parse as layers", "[materials]")
+{
+    const auto technique = w2b::materials::ParseTechnique("mc_l_sm_r0c0n0s0sc0x0_clrdtl_hero");
+    REQUIRE(technique.layers.size() == 1);
+    CHECK(technique.layers[0].blend == 'r');
+    CHECK(technique.layers[0].features == std::set<std::string, std::less<>>{"c", "n", "s", "sc", "x"});
+    CHECK(technique.modifiers == std::vector<std::string>{"clrdtl", "hero"});
+}
+
+TEST_CASE("a BO1 feature T6 lacks is dropped and reported", "[materials]")
+{
+    const std::vector candidates{w2b::materials::ParseTechnique("mc_lit_sm_r0c0n0s0_4w3wqfe5")};
+    const auto match = w2b::materials::MatchTechnique("mc_l_sm_r0c0n0s0sc0x0", candidates, {}, false, false);
+    CHECK(match.target == "mc_lit_sm_r0c0n0s0_4w3wqfe5");
+    CHECK(std::ranges::count(match.notes, std::string("layer 0: 'sc' dropped")) == 1);
+}

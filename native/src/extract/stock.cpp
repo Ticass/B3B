@@ -4,6 +4,7 @@
 
 #include "core/asset_paths.h"
 #include "core/files.h"
+#include "core/source_game.h"
 #include "shaders/techsets.h"
 #include "core/regex.h"
 
@@ -206,6 +207,19 @@ namespace w2b::extract
             return 5;
         }
 
+        // A stock map's companion zones: its load zone and its localized copies,
+        // wherever the game keeps them (BO1 puts these in zone/<language>).
+        std::vector<fs::path> StockMapCompanions(const fs::path& install, const std::string& stem)
+        {
+            const auto& game = source_game::Detect(install);
+            const auto localized = std::string(game.localizedPrefix) + stem;
+            std::vector<fs::path> found;
+            for (const auto& zone : {stem + "_load", localized, localized + "_patch"})
+                if (auto ff = source_game::FindZone(game, install, zone); !ff.empty())
+                    found.push_back(std::move(ff));
+            return found;
+        }
+
         void RequireWorldDumps(const fs::path& ff, const fs::path& folder, const util::Json& data, const fs::path& tool)
         {
             for (const auto& name : data["index"].value("gfxworld", util::Json::array()))
@@ -229,7 +243,7 @@ namespace w2b::extract
     std::string StockAssets(const std::string& engine, const fs::path& ff)
     {
         const auto stem = files::Utf8(ff.stem());
-        if (engine == "T4")
+        if (engine != "T6")
             return stem == "code_post_gfx" ? "rawfile,image,lightdef" : "rawfile";
         std::string assets = "material,techniqueset,snddriverglobals,zbarrier";
         if (stem == "zm_prison")
@@ -437,7 +451,7 @@ namespace w2b::extract
         const auto zones = StockZones(game, engine);
         if (zones.empty())
             throw Error("FileNotFoundError", "No installed fastfiles found in " + Str(game / "zone"));
-        if (engine == "T4")
+        if (engine != "T6")
             RequireWawExtractor(tool);
         const auto inputs = Inventory(game, tool, engine);
         const auto toolHash = inputs["tool"].get<std::string>();
@@ -450,7 +464,7 @@ namespace w2b::extract
                 const auto zoneRoot = root / "zones" / files::FromUtf8(Key(util::Json(name)));
                 Print("Extract All: " + engine + " starting " + name);
                 ZoneRequest request{ff, tool, zoneRoot, SearchPaths({ff.parent_path(), game / "zone/all", game / "main", game / "sound", game}), StockAssets(engine, ff),
-                                    engine == "T4" ? "DDS" : "IWI", toolHash, inputs["archives"], refresh};
+                                    engine == "T6" ? "IWI" : "DDS", toolHash, inputs["archives"], refresh};
                 auto [folder, data] = ExtractZone(request);
                 if (engine == "T6" && files::Utf8(ff.stem()) == "zm_prison")
                     data = TrimBarrierPayload(folder, data);
@@ -575,13 +589,8 @@ namespace w2b::extract
         const auto stem = files::Utf8(source.stem());
         std::vector<std::pair<std::string, fs::path>> selected{
             {"map", source}, {"patch", folder / files::FromUtf8(stem + "_patch.ff")}, {"mod", folder / "mod.ff"}};
-        auto extras = GlobExtension(folder, ".ff");
+        auto extras = Within(folder, Resolve(settings.waw / "zone")) ? StockMapCompanions(settings.waw, stem) : GlobExtension(folder, ".ff");
         SortPaths(extras);
-        if (Within(folder, Resolve(settings.waw / "zone")))
-        {
-            const std::set<std::string> companions{stem + "_load", "localized_" + stem, "localized_" + stem + "_patch"};
-            std::erase_if(extras, [&](const fs::path& ff) { return !companions.count(files::Utf8(ff.stem())); });
-        }
         const auto expected = selected;
         for (const auto& ff : extras)
             if (std::none_of(expected.begin(), expected.end(), [&](const auto& s) { return SamePath(s.second, ff); }))
@@ -592,12 +601,13 @@ namespace w2b::extract
             if (std::none_of(unique.begin(), unique.end(), [&](const fs::path& u) { return SamePath(u, ff); }))
                 unique.push_back(ff);
         const auto toolHash = UnlinkerIdentity(settings.t4Tool) + ":short-staging";
+        const auto mapAssets = MapAssets(source_game::Detect(settings.waw));
         const auto outputs = ParallelZones(
             unique,
             [&](const fs::path& ff)
             {
                 Print("Extract All: custom map starting " + files::Utf8(ff.filename()));
-                ZoneRequest request{ff, settings.t4Tool, root / files::FromUtf8(Key(util::Json(Str(ff)))), SearchPaths({folder, settings.waw / "main"}), std::string(WAW_ASSETS),
+                ZoneRequest request{ff, settings.t4Tool, root / files::FromUtf8(Key(util::Json(Str(ff)))), SearchPaths({folder, settings.waw / "main"}), mapAssets,
                                     "DDS", toolHash, dependencies, refresh};
                 request.converter = converter;
                 const auto [output, data] = ExtractZone(request);

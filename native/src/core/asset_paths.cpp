@@ -6,14 +6,18 @@
 
 namespace w2b::assets
 {
+    std::string_view MaterialId(const std::string_view name)
+    {
+        return name.starts_with('*') ? name.substr(0, name.find('(')) : name;
+    }
+
     std::filesystem::path MaterialPath(std::string name)
     {
         const bool generated = name.starts_with('*');
         if (generated)
         {
+            name = MaterialId(name);
             std::ranges::replace(name, '*', '_');
-            if (const auto suffix = name.find('('); suffix != name.npos)
-                name.resize(suffix);
         }
         return std::filesystem::path(generated ? "materials/generated" : "materials") / files::FromUtf8(name + ".json");
     }

@@ -17,6 +17,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <set>
+#include <string_view>
 
 namespace w2b::shaders::runtime
 {
@@ -32,7 +33,7 @@ namespace w2b::shaders::runtime
         constexpr double DISPLAY_SCALE = 4.0;
         const std::map<std::string, std::pair<int, std::string>> WORLD_SURFACE_TEXTURE_SLOTS{{"lightmapSamplerSecondary", {13, "2d"}}, {"reflectionProbeSampler", {15, "cube"}}};
         const std::map<std::string, int> CUSTOM_SAMPLER_BITS{{"reflectionProbeSampler", 1}, {"lightmapSamplerSecondary", 2}};
-        const std::set<std::string> PER_SURFACE_SAMPLERS{"lightmapSamplerPrimary", "lightmapSamplerSecondary", "reflectionProbeSampler"};
+        const std::set<std::string> PER_SURFACE_SAMPLERS{"lightmapSamplerPrimary", "lightmapSamplerSecondary", "lightmapSamplerSecondaryB", "reflectionProbeSampler"};
         const std::map<std::string, std::string> LIGHT_ADAPTERS{
             {"lightPosition", "lightPosition: T6 xyz, w = 1/radius from lightFallOffA.w"},
             {"lightDiffuse", "lightDiffuse: sqrt(4 hdr * linear)"},
@@ -45,7 +46,31 @@ namespace w2b::shaders::runtime
                                                               {"lightFallOffA", 5}, {"lightFallOffB", 6}, {"spotShadowmapPixelAdjust", 60}};
         constexpr double WAW_SPOT_SHADOW_TAPS[4] = {0.25, 0.25, 0.5, -0.125};
         const std::map<std::string, int> CODE_TEXTURE_ARGS{{"attenuationSampler", 15}, {"floatZSampler", 18}, {"refractSampler", 9}};
-        const std::map<std::string, std::pair<double, double>> WAW_PAGE_UV{{"lightmapSamplerSecondary", {2.0 / 3.0, 0.0}}, {"lightmapSamplerPrimary", {1.0 / 3.0, 2.0 / 3.0}}};
+        // How a translated program reads the source half of a lightmap page (textures/lightmap.cpp): its
+        // band (v scale, offset) and, where the page packs it, the texel the source sampler returned.
+        struct PageSampler
+        {
+            double vScale, vOffset;
+            std::string_view texel;
+        };
+        using PageLayout = std::map<std::string, PageSampler, std::less<>>;
+        const PageLayout WAW_PAGE{{"lightmapSamplerSecondary", {2.0 / 3.0, 0.0, {}}}, {"lightmapSamplerPrimary", {1.0 / 3.0, 2.0 / 3.0, {}}}};
+        // BO1: R5G6B5 layers (alpha 1), sun visibility in the primary's green, G16R16 luminances in high/low bytes
+        const PageLayout BLACK_OPS_PAGE{
+            {"lightmapSamplerSecondary", {2.0 / 3.0, 0.0, "float4(T.xyz, 1.0)"}},
+            {"lightmapSamplerPrimary", {1.0 / 3.0, 0.0, "float4(0.0, T.w, 0.0, 1.0)"}},
+            {"lightmapSamplerSecondaryB", {1.0 / 3.0, 2.0 / 3.0,
+                "float4(T.x * (65280.0 / 65535.0) + T.y * (255.0 / 65535.0), T.z * (65280.0 / 65535.0) + T.w * (255.0 / 65535.0), 1.0, 1.0)"}}};
+
+        // Only BO1 programs declare lightmapSamplerSecondaryB, and every BO1 pixel program that reads the
+        // primary declares it (2880 of 2880 in BO1's shader_bin): it marks a program that reads a BO1 page.
+        const PageLayout& SourcePageLayout(const Ordered<Register>& names)
+        {
+            for (const auto& [_, n] : names.items)
+                if (n.name == "lightmapSamplerSecondaryB")
+                    return BLACK_OPS_PAGE;
+            return WAW_PAGE;
+        }
         constexpr double SCORCH_NEUTRAL[4] = {0.0, 0.0, 0.0, 0.0};
         constexpr double FACE_ON_FALLOFF_PARMS[4] = {0.0, 0.0, 0.0, 1.0};
 
@@ -85,6 +110,15 @@ namespace w2b::shaders::runtime
             return regex::Escape(s);
         }
 
+        // Whether a native field with `bytes` left from a register's start holds
+        // every component the source reads of that register: a float3 at a
+        // register boundary owns .xyz, and .w belongs to the next field.
+        bool CoversReads(const long long bytes, const std::set<char>& components)
+        {
+            return bytes > 0 &&
+                   std::all_of(components.begin(), components.end(), [&](const char c) { return (static_cast<long long>(std::string_view("xyzw").find(c)) + 1) * 4 <= bytes; });
+        }
+
         // re.search(pattern, text, flags) is not None, memoized: the same native
         // donor programs are searched with the same patterns for every material
         bool Search(const std::string& pattern, const std::string& text, unsigned flags = 0)
@@ -101,6 +135,15 @@ namespace w2b::shaders::runtime
             const std::lock_guard guard(lock);
             found.emplace(key, result);
             return result;
+        }
+
+        // A program that writes its colour through rcp encodes the gamma itself (rcp(rsqrt(x)) = sqrt(x)):
+        // it sums light, sun and fog linearly, in the units T6 binds them. BO1 programs do (2834 of 2837
+        // lightDiffuse, 1260 of 1260 sunDiffuse, 1120 of 1120 fogColor programs); WaW's never do (0 of 762,
+        // 352 and 1238), and sum those colours in gamma space.
+        bool EncodesOwnGamma(const std::string& sourceAssembly)
+        {
+            return Search("^\\s*rcp(?:_\\w+)* oC\\d", sourceAssembly, regex::MULTILINE);
         }
 
         // shaders.translate(assembly): the unbound report
@@ -223,18 +266,31 @@ namespace w2b::shaders::runtime
             InsertStable(nativePass, {0, location, 16, 5, value}, [&](const T6PassArg& a) { return a.type == 5 && a.location > location; });
         }
 
+        int LightRow(const std::string& field, const std::map<std::string, Field>& nativeFields, T6Pass* nativePass)
+        {
+            const auto it = nativeFields.find(field);
+            if (it == nativeFields.end() || it->second.slot != 0 || it->second.offset % 16)
+                throw ShaderError("native light uniform absent: " + field);
+            if (nativePass)
+                EnsureCodeConstantArg(*nativePass, field, it->second.offset);
+            return it->second.offset / 16;
+        }
+
+        // A program that encodes its own gamma reads the light's colour and spot factors as T6's setter fills
+        // them (t6zm sub_782FA0 rows 1 and 3). T6 sets no specular row, so specular reads the light colour.
+        std::optional<Json> LinearLightConstant(const std::string& name, const std::map<std::string, Field>& nativeFields, T6Pass& nativePass)
+        {
+            static const std::map<std::string, std::string> rows{{"lightDiffuse", "lightDiffuse"}, {"lightSpecular", "lightDiffuse"}, {"lightSpotFactors", "lightSpotFactors"}};
+            const auto it = rows.find(name);
+            if (it == rows.end())
+                return std::nullopt;
+            return Json{{"buffer", 0}, {"index", LightRow(it->second, nativeFields, &nativePass)}};
+        }
+
         Json LightConstant(const std::string& name, const std::map<std::string, Field>& nativeFields, const std::optional<int>& hdrRow,
                            const std::optional<std::array<double, 4>>& falloffPlacement, T6Pass* nativePass)
         {
-            const auto row = [&](const std::string& field)
-            {
-                const auto it = nativeFields.find(field);
-                if (it == nativeFields.end() || it->second.slot != 0 || it->second.offset % 16)
-                    throw ShaderError("native light uniform absent: " + field);
-                if (nativePass)
-                    EnsureCodeConstantArg(*nativePass, field, it->second.offset);
-                return it->second.offset / 16;
-            };
+            const auto row = [&](const std::string& field) { return LightRow(field, nativeFields, nativePass); };
             const auto use = [](const int r) { return Json::array({0, r}); };
             if (name == "lightFalloffPlacement")
             {
@@ -564,7 +620,7 @@ namespace w2b::shaders::runtime
                     throw ShaderError("no native code uniform for " + reg + ": " + RegisterRepr(named));
                 const long long row = arg.firstRow.value_or(0) + std::stoll(reg.substr(1)) - arg.dest;
                 const auto field = nativeFields[named->name];
-                if (field.slot != 0 || field.offset % 16 || field.size < 16 * (row + 1))
+                if (field.slot != 0 || field.offset % 16 || !CoversReads(field.size - 16 * row, ReadComponents(sourceAssembly, reg)))
                     throw ShaderError("code uniform requires an adapter: " + named->name);
                 contract["constants"][reg] = Json{{"buffer", field.slot}, {"index", field.offset / 16 + row}};
             }
@@ -636,6 +692,7 @@ namespace w2b::shaders::runtime
             contract["outputs"][reg] = Json{{"semantic", semantic}, {"width", width}};
         }
         const auto& names = Registers(sourceAssembly);
+        const auto& page = SourcePageLayout(names);
         // WaW packs the local light's ramp into its secondary lightmap; T6 binds
         // the source light def's ramp per light instead
         std::optional<std::string> ramp;
@@ -653,6 +710,7 @@ namespace w2b::shaders::runtime
         if (sqrtHdr && (hdr == nativeFields.end() || hdr->second.slot != 0 || hdr->second.offset % 16))
             throw ShaderError("native hdr scale not addressable");
         const std::optional<int> hdrRow = sqrtHdr ? std::optional<int>(hdr->second.offset / 16) : std::nullopt;
+        const bool linearColors = EncodesOwnGamma(sourceAssembly);
         const auto sourceArgs = ConstantArgs(sourcePass);
         for (const auto& reg : Keys(ir["constants"]))
         {
@@ -703,6 +761,13 @@ namespace w2b::shaders::runtime
                 AddConversion(contract, "gameTime: T6 code constant 0x19");
                 continue;
             }
+            if (hasName && linearColors)
+                if (auto constant = LinearLightConstant(name, nativeFields, nativePass))
+                {
+                    contract["constants"][reg] = std::move(*constant);
+                    AddConversion(contract, name + ": T6 light row (program encodes its own gamma)");
+                    continue;
+                }
             if (hasName && LIGHT_ADAPTERS.count(name))
             {
                 contract["constants"][reg] = LightConstant(name, nativeFields, sqrtHdr ? hdrRow : std::nullopt, falloffPlacement, &nativePass);
@@ -715,10 +780,10 @@ namespace w2b::shaders::runtime
                 throw ShaderError("no native code uniform for " + reg + ": " + RegisterRepr(named));
             const long long row = arg.firstRow.value_or(0) + std::stoll(reg.substr(1)) - arg.dest;
             const auto field = nativeFields[name];
-            if (field.slot != 0 || field.offset % 16 || field.size < 16 * (row + 1))
+            if (field.slot != 0 || field.offset % 16 || !CoversReads(field.size - 16 * row, ReadComponents(sourceAssembly, reg)))
                 throw ShaderError("code uniform requires an adapter: " + name);
             const long long index = field.offset / 16 + row;
-            if ((name == "fogColor" || name == "sunDiffuse") && sqrtHdr)
+            if ((name == "fogColor" || name == "sunDiffuse") && sqrtHdr && !linearColors)
             {
                 // T6 keeps these linear; WaW's programs sum them in gamma space
                 contract["constants"][reg] = Json{{"expr", "float4(sqrt(max(t6_cb0[" + std::to_string(index) + "].xyz * " + HdrDisplay(*hdrRow) + ", 0)), t6_cb0[" +
@@ -789,7 +854,7 @@ namespace w2b::shaders::runtime
                     AddConversion(contract, sname + ": unscorched (weight 0)");
                     continue;
                 }
-                const auto lookup = WAW_PAGE_UV.count(sname) ? std::string("lightmapSamplerSecondary") : sname;
+                const auto lookup = page.count(sname) ? std::string("lightmapSamplerSecondary") : sname;
                 std::vector<int> slots;
                 for (const auto& [t, r] : nativeTextures)
                     if (r.name == lookup && sourceName)
@@ -880,11 +945,13 @@ namespace w2b::shaders::runtime
                 else if (sname == "attenuationSampler")
                 {
                 }
-                else if (WAW_PAGE_UV.count(sname))
+                else if (page.count(sname))
                 {
-                    const auto& [scale, offset] = WAW_PAGE_UV.at(sname);
-                    entry["v_scale_offset"] = Json::array({scale, offset});
+                    const auto& band = page.at(sname);
+                    entry["v_scale_offset"] = Json::array({band.vScale, band.vOffset});
                     entry["u_scale_offset"] = Json::array({0.5, 0.5});
+                    if (!band.texel.empty())
+                        entry["texel_expr"] = std::string(band.texel);
                     contract["lightmap"] = "waw";
                 }
                 else if (sname == "reflectionProbeSampler" && sqrtHdr)
@@ -895,7 +962,7 @@ namespace w2b::shaders::runtime
             contract["samplers"][reg] = entry;
             if (code)
             {
-                const auto bitName = WAW_PAGE_UV.count(sname) ? std::string("lightmapSamplerSecondary") : sname;
+                const auto bitName = page.count(sname) ? std::string("lightmapSamplerSecondary") : sname;
                 if (const auto bit = CUSTOM_SAMPLER_BITS.find(bitName); bit != CUSTOM_SAMPLER_BITS.end())
                     nativePass.customSamplerFlags |= bit->second;
             }
@@ -1216,7 +1283,7 @@ namespace w2b::shaders::runtime
             const auto row = rowOf();
             const auto field = fields.at(name);
             const long long at = field.offset + row * 16;
-            if (at % 16 || field.size < (row + 1) * 16)
+            if (at % 16 || !CoversReads(field.size - row * 16, ReadComponents(sourceAssembly, reg)))
                 throw ShaderError("incompatible vertex uniform " + name);
             if (field.slot != 0)
             {

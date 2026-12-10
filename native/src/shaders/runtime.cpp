@@ -171,6 +171,8 @@ namespace w2b::shaders
                 return {"if (" + a + " < 0.5) discard;"};
             if (rule == "lt128")
                 return {"if (" + a + " >= 0.5) discard;"};
+            if (rule == "ge255") // BO1's GFXS0_ATEST_GE_255: only opaque texels pass
+                return {"if (" + a + " < 1.0) discard;"};
             return {};
         }
 
@@ -179,7 +181,7 @@ namespace w2b::shaders
             using S = materials::WawStateBits;
             const auto* state = SourceState(sourceMaterial, sourceMaterial.techniqueSet, 4);
             const auto rule = Get(state, &S::alphaTest, "disabled");
-            return (rule == "gt0" || rule == "ge128" || rule == "lt128") && Get(state, &S::blendOpRgb, "disabled") == "disabled";
+            return (rule == "gt0" || rule == "ge128" || rule == "lt128" || rule == "ge255") && Get(state, &S::blendOpRgb, "disabled") == "disabled";
         }
 
         const WawTechnique* SourceTechnique(const WawTechniqueSet& original, const std::string& sourceName, const int slot, const bool sky)
@@ -640,6 +642,10 @@ namespace w2b::shaders
             materials::CopyBlendState(merged, wanted);
             if (raster)
                 materials::CopyRasterState(merged, wanted);
+            // T6 states name only gt0 and ge128: a translated program discards for the other source tests
+            // (AlphaTestLines); a native one keeps its own
+            if (merged.alphaTest && !materials::IsT6AlphaTest(*merged.alphaTest))
+                merged.alphaTest = raster ? std::optional<std::string>("disabled") : native.alphaTest;
             if (const auto existing = std::ranges::find(states, merged); existing != states.end())
                 entries[slot] = static_cast<int>(existing - states.begin());
             else

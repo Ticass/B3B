@@ -102,6 +102,8 @@ namespace w2b::materials
     void CopyBlendState(T6StateBits& to, const T6StateBits& from);
     void CopyRasterState(T6StateBits& to, const T6StateBits& from);
     bool SameBlendState(const T6StateBits& a, const T6StateBits& b);
+    // an alpha test a T6 material state can hold (OAT T6 JsonAlphaTest: disabled, gt0, ge128)
+    bool IsT6AlphaTest(std::string_view test);
     bool SameRasterState(const T6StateBits& a, const T6StateBits& b);
 
     T6Material T6MaterialFromJson(const util::Json& data);

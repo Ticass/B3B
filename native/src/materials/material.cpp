@@ -67,27 +67,47 @@ namespace w2b::materials
                 material.gameFlags.emplace_back("NO_MARKS");
         }
 
+        // T6 slots a source program samples under another name: BO1's cloak programs read their base colour
+        // from diffuseMap (ps_pimp_shader_cod7modelcloak_*, beside cloakMap, normalMap and specularMap).
+        const std::map<std::string, std::string, std::less<>> SOURCE_SLOT_NAMES{{"colorMap", "diffuseMap"}};
+
         std::vector<T6Texture> BindTextures(const T6Material& donor, const WawMaterial& source, std::vector<std::string>& notes)
         {
             std::map<std::string, const WawTexture*> byName;
+            std::map<std::string, std::vector<const WawTexture*>> bySemantic;
             for (const auto& texture : source.textures)
                 if (texture.name && !texture.name->empty() && !texture.image.empty())
+                {
                     byName[*texture.name] = &texture;
+                    bySemantic[texture.semantic].push_back(&texture);
+                }
+            // A source program's own sampler names (BO1's custom shaders: Diffuse_MapSampler) match no donor
+            // slot; the slot's semantic still names the texture when only one source texture has it.
+            const auto unique = [&](const std::string& semantic) -> const WawTexture*
+            {
+                const auto found = bySemantic.find(semantic);
+                return found != bySemantic.end() && found->second.size() == 1 ? found->second.front() : nullptr;
+            };
             std::vector<T6Texture> textures;
             std::set<std::string> used;
             for (const auto& slot : donor.textures)
             {
                 auto output = slot;
                 const auto name = slot.name.value_or("");
-                if (const auto found = byName.find(name); found != byName.end())
+                auto found = byName.find(name);
+                if (const auto alias = SOURCE_SLOT_NAMES.find(name); found == byName.end() && alias != SOURCE_SLOT_NAMES.end())
+                    found = byName.find(alias->second);
+                const auto* input = found != byName.end() ? found->second : unique(slot.semantic);
+                if (input && !used.contains(*input->name))
                 {
-                    const auto& input = *found->second;
-                    auto image = input.image;
+                    auto image = input->image;
                     if (image.starts_with('$'))
                         image.insert(0, ",");
                     output.image = std::move(image);
-                    output.sampler = {input.sampler.filter, input.sampler.mipMap, input.sampler.clampU, input.sampler.clampV, input.sampler.clampW};
-                    used.insert(name);
+                    output.sampler = {input->sampler.filter, input->sampler.mipMap, input->sampler.clampU, input->sampler.clampV, input->sampler.clampW};
+                    used.insert(*input->name);
+                    if (*input->name != name)
+                        notes.push_back("donor slot '" + name + "' (" + slot.semantic + ") bound to source texture " + *input->name);
                 }
                 else if (slot.semantic == "normalMap")
                     output.image = ",$identitynormalmap";

@@ -111,8 +111,7 @@ namespace w2b::pipeline
                 first = false;
             }
             return out + "}";
-        }
-    } // namespace
+        }    } // namespace
 
     Json BridgeTail(TailInput input, BridgeReport& report, extract::StockWaw* stock, textures::IwdRecovery& recovery)
     {
@@ -397,7 +396,9 @@ namespace w2b::pipeline
                         iwds.push_back(f);
             std::sort(iwds.begin(), iwds.end(), [](const fs::path& a, const fs::path& b) { return mod::Lower(Str(a)) < mod::Lower(Str(b)); });
             const auto vision = Timed("Convert vision and glow", [&] {
-                return visions::StageVisions({projectRoot, input.visionRoots, iwds, stock, std::nullopt, std::nullopt, techsetDump});
+                // without the stock zones the source game is unknown: WaW, the converter's first source
+                const auto film = stock ? stock->game.visionFilm : source_game::VisionFilm::WorldAtWar;
+                return visions::StageVisions({projectRoot, input.visionRoots, iwds, stock, std::nullopt, std::nullopt, techsetDump, film});
             });
             for (const auto& note : vision.value("numeric_prefixes", Json::array()))
             {

@@ -191,9 +191,40 @@ waw_getlightintensity()
 }
 
 // T6 client scripts have no volumetric fog; the server applies the map's
-// client fog moments (gscport client_fog_monitors).
-waw_client_setvolfog( start, halfway, halfheight, baseheight, r, g, b, transition )
+// client fog moments (gscport client_fog_monitors). WaW passes 8 arguments,
+// BO1 8 or 18 (CScr_SetVolFog, BO1 SP 0x00895340 in the bo1-zombies decomp's
+// cg_scr_sp_client.cpp: colour scale, sun colour, direction and angles, then
+// transition and max opacity).
+waw_client_setvolfog( start, halfway, halfheight, baseheight, r, g, b, scale_or_transition, sun_r, sun_g, sun_b, sun_dir_x, sun_dir_y, sun_dir_z, sun_start_angle, sun_end_angle, transition, max_opacity )
 {
+}
+
+// BO1 SP's stopextracam( localClientNum ) clears the extra camera entity
+// (CScr_StopExtraCam, SP 0x00895bf0); T6, like BO1 MP's camera spike, turns
+// the extra camera off with setextracamactive.
+waw_stopextracam( localclientnum )
+{
+    setextracamactive( localclientnum, 0 );
+}
+
+// BO1's forcegamemodemappings( localClientNum, "default" ) re-executes the
+// gamepad bindings (SP 0x00498c80); T6 keeps its own bindings per mode.
+waw_forcegamemodemappings( localclientnum, mode )
+{
+}
+
+// BO1's client getorigin is the entity's pose origin (CScr_GetOrigin,
+// SP 0x008964d0), T6's client origin field.
+waw_client_getorigin()
+{
+    return self.origin;
+}
+
+// BO1's client getlinkedent (SP 0x00896a70) reads the entity's link; T6
+// client scripts cannot, so every entity reads as unlinked.
+waw_client_getlinkedent()
+{
+    return undefined;
 }
 
 // T6 syncs client system states itself: BO2's waitforclient has no such call.

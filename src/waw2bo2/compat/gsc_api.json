@@ -324,10 +324,17 @@
     "maps\\_zombiemode_weapons",
     "maps\\_zombiemode_weapons_sumpf",
     "maps\\_zombiemode_score",
-    "maps\\_zombiemode_cymbal_monkey"
+    "maps\\_zombiemode_cymbal_monkey",
+    "maps\\_zombiemode_traps"
   ],
   "preserved_template_inits": {
-    "doc": "Template map-main lines that set up BO2's counterpart of a WaW framework script the map ports whole (preserved_scripts). The ported script owns the job; the BO2 one would think on the same map entities. Each needs a reason. \"client\": true removes the line from the client main instead.",
+    "doc": "Template map-main lines that set up BO2's counterpart of a WaW framework script the map ports whole (preserved_scripts). The ported script owns the job; the BO2 one would think on the same map entities. Each needs a reason. \"client\": true removes the line from the client main instead; \"script\" names the generated script holding the line when it is not the main (the owned BO2 bootstraps).",
+    "maps\\_zombiemode_traps": [
+      {"line": "    maps\\mp\\zombies\\_zm_traps::init();", "script": "maps\\mp\\waw\\_waw2bo2_zm",
+       "reason": "BO2's traps thread on the map's zombie_trap triggers (BO1's targetname) beside the source's own trap_init, and register trap overlays the client registers only for BO2 zm_traps structs (EXE_CLIENT_FIELD_MISMATCH)"},
+      {"line": "    clientscripts\\mp\\zombies\\_zm_traps::init();", "script": "clientscripts\\mp\\waw\\_waw2bo2_zm", "client": true,
+       "reason": "client half of BO2's traps; the source's traps reach the map's client script through clientnotify (_zombiemode_traps trap_activate_electric)"}
+    ],
     "maps\\_zombiemode_bowie": [
       {"line": "    maps\\mp\\zombies\\_zm_weap_bowie::init();",
        "reason": "BO2's melee wallbuy threads on the map's bowie_upgrade triggers (WaW's bowie_think buys)"}

@@ -21,7 +21,7 @@ namespace w2b::materials
     {
         char blend;
         unsigned index;
-        std::set<char> features;
+        std::set<std::string, std::less<>> features; // one letter in WaW and T6; BO1 adds two ("sc")
     };
 
     struct Technique

@@ -11,7 +11,9 @@ namespace w2b::textures
     enum class Format : std::uint8_t
     {
         rgba = 1, rgb = 2, luminanceAlpha = 3, luminance = 4, alpha = 5,
-        dxt1 = 11, dxt3 = 12, dxt5 = 13, dxn = 14
+        dxt1 = 11, dxt3 = 12, dxt5 = 13, dxn = 14,
+        // D3DFMT_R5G6B5 and D3DFMT_G16R16 (BO1 lightmaps): no IWI code, read by the lightmap builder only
+        r5g6b5 = 30, g16r16 = 31
     };
 
     class TextureError : public std::runtime_error

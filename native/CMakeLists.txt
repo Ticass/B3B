@@ -27,6 +27,7 @@ add_library(w2b_core STATIC
     src/core/text.cpp
     src/core/key_values.cpp
     src/core/asset_paths.cpp
+    src/core/source_game.cpp
     src/core/files.cpp
     src/core/share_files.cpp
     src/core/hash.cpp
@@ -100,7 +101,7 @@ add_library(w2b_sound STATIC
 target_link_libraries(w2b_sound PUBLIC w2b_core PRIVATE w2b_audio)
 
 add_library(w2b_textures STATIC src/textures/dds.cpp src/textures/pillow_decode.cpp src/textures/iwi.cpp src/textures/stage.cpp src/textures/block_compress.cpp
-    src/textures/lightmap.cpp src/textures/lightmap_stage.cpp src/textures/iwi6.cpp
+    src/textures/lightmap.cpp src/textures/lightmap_stage.cpp src/textures/iwi_file.cpp
     src/textures/wavelet.cpp src/textures/wavelet_tables.cpp src/textures/iwd_recovery.cpp)
 target_link_libraries(w2b_textures PUBLIC w2b_core)
 
@@ -193,6 +194,7 @@ add_library(w2b_gscport STATIC
     src/gsc/port/vm_rules.cpp
     src/gsc/port/types.cpp
     src/gsc/port/link_check.cpp
+    src/gsc/port/precached_weapons.cpp
     src/gsc/port/t6api.cpp
     src/gsc/port/sources.cpp
     src/gsc/port/statements.cpp
@@ -244,7 +246,7 @@ target_link_libraries(w2b_extract PUBLIC w2b_core w2b_materials w2b_shaders PRIV
 add_library(w2b_strings STATIC src/strings/localization.cpp)
 target_link_libraries(w2b_strings PUBLIC w2b_core w2b_gsc w2b_weapons w2b_extract)
 
-add_library(w2b_visions STATIC src/visions/visions.cpp)
+add_library(w2b_visions STATIC src/visions/visions.cpp src/visions/bo1_film.cpp)
 target_link_libraries(w2b_visions PUBLIC w2b_core w2b_gsc w2b_extract w2b_shaders w2b_materials)
 
 add_library(w2b_pipeline STATIC src/pipeline/finish.cpp src/pipeline/audit.cpp src/pipeline/knowledge.cpp src/pipeline/driver.cpp
@@ -272,8 +274,8 @@ enable_testing()
 if(EXISTS "${OAT_THIRDPARTY}/catch2/CMakeLists.txt")
     add_subdirectory("${OAT_THIRDPARTY}/catch2" catch2 EXCLUDE_FROM_ALL)
     add_executable(w2b_tests tests/test_text.cpp tests/test_registers.cpp tests/test_translate.cpp
-        tests/test_world_vertices.cpp tests/test_world_fbx.cpp tests/test_collision_world.cpp tests/test_textures.cpp tests/test_launcher.cpp tests/test_extract.cpp tests/test_pipeline.cpp tests/test_t6_material.cpp tests/test_gsc.cpp)
-    target_link_libraries(w2b_tests PRIVATE w2b_shaders w2b_world w2b_launcher w2b_extract w2b_pipeline w2b_models w2b_visions Catch2::Catch2WithMain)
+        tests/test_world_vertices.cpp tests/test_world_fbx.cpp tests/test_collision_world.cpp tests/test_textures.cpp tests/test_launcher.cpp tests/test_extract.cpp tests/test_pipeline.cpp tests/test_t6_material.cpp tests/test_gsc.cpp tests/test_source_game.cpp tests/test_shader_analysis.cpp tests/test_xanim_notes.cpp tests/test_light_grid.cpp tests/test_lightmap.cpp tests/test_primary_lights.cpp tests/test_visions.cpp tests/test_effects.cpp)
+    target_link_libraries(w2b_tests PRIVATE w2b_shaders w2b_world w2b_launcher w2b_extract w2b_pipeline w2b_models w2b_visions w2b_sound Catch2::Catch2WithMain)
     add_executable(fake_unlinker tests/fake_unlinker.cpp)
     add_dependencies(w2b_tests fake_unlinker)
     target_compile_definitions(w2b_tests PRIVATE FAKE_UNLINKER="$<TARGET_FILE:fake_unlinker>")

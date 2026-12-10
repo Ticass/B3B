@@ -3,6 +3,7 @@
 // with the OAT unlinkers. A cache key is the SHA-256 of the key's sorted
 // compact JSON, so existing caches stay valid.
 
+#include "core/source_game.h"
 #include "core/text.h"
 
 #include <filesystem>
@@ -18,7 +19,8 @@ namespace w2b::extract
     namespace fs = std::filesystem;
 
     inline constexpr int SCHEMA = 3;
-    extern const char* const WAW_ASSETS;
+    // the asset types a map zone of the game is dumped with
+    std::string MapAssets(const source_game::SourceGame& game);
 
     // a step failure; kind names the failure class
     struct Error : std::runtime_error

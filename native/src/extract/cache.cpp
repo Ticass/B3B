@@ -26,8 +26,11 @@
 
 namespace w2b::extract
 {
-    const char* const WAW_ASSETS = "clipmap,mapents,gfxworld,gameworldsp,material,techniqueset,image,fx,xmodel,weapon,xanim,sound,"
-                                   "loadedsound,rawfile,comworld,lightdef,physpreset,physconstraints,snddriverglobals,localize,stringtable,font";
+    std::string MapAssets(const source_game::SourceGame& game)
+    {
+        return "clipmap,mapents,gfxworld,gameworldsp,material,techniqueset,image,fx,xmodel,weapon,xanim," + std::string(game.soundAssetTypes) +
+               ",rawfile,comworld,lightdef,physpreset,physconstraints,snddriverglobals,localize,stringtable,font";
+    }
 
     namespace
     {

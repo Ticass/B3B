@@ -64,7 +64,10 @@ namespace w2b::world
                 type = 5;
                 light["type"] = type;
             }
-            if (type != 1 && light.contains("color"))
+            // WaW's ComPrimaryLight keeps its colour in gamma units. BO1's also carries diffuseColor, the field T6
+            // loads as lightDiffuse (t6zm sub_782FA0 row 1): its colour is linear already.
+            const bool linearColor = light.contains("diffuseColor");
+            if (type != 1 && !linearColor && light.contains("color"))
                 for (auto& channel : light.at("color"))
                     channel = Square(channel);
             if (type > 1)

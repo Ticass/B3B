@@ -160,7 +160,39 @@ namespace w2b::gsc::port
         return script && script->Find("give_loadout");
     }
 
-    std::string CharactersSource(const bool giveLoadout)
+    namespace
+    {
+        // The character steps of the player's spawn: WaW's _load loop calls _loadout::give_model. BO1's
+        // _zombiemode_load::onPlayerSpawned first draws a solo player's character, lets the map override the
+        // model, and after the loadout gives the character's arms with its player_set_viewmodel.
+        std::vector<std::string> CharacterSteps(const std::string& loadout, const std::optional<std::string>& setViewmodel)
+        {
+            const std::string giveModel = "self " + loadout + "::give_model( self.pers[\"class\"] );";
+            if (!setViewmodel)
+                return {"    " + giveModel};
+            const std::string arms = std::string("self ") + CORE + "::" + *setViewmodel;
+            return {
+                "    if ( get_players().size == 1 && getdvarint( \"zombiefive_norandomchar\" ) != 1 )",
+                "        self.zm_random_char = randomint( 4 );",
+                "    if ( isdefined( level.zombiemode_give_player_model_override ) )",
+                "    {",
+                "        self [[ level.zombiemode_give_player_model_override ]]( self getentitynumber() );",
+                "        if ( isdefined( level.player_viewmodel ) )",
+                std::string("            self ") + COMPAT + "::waw_setviewmodel( level.player_viewmodel );",
+                "    }",
+                "    else",
+                "        " + giveModel,
+                "    if ( !isdefined( level.zombietron_mode ) )",
+                "    {",
+                "        if ( get_players().size == 1 && isdefined( self.zm_random_char ) )",
+                "            " + arms + "( self.zm_random_char );",
+                "        " + arms + "();",
+                "    }",
+            };
+        }
+    } // namespace
+
+    std::string CharactersSource(const bool giveLoadout, const std::optional<std::string>& setViewmodel)
     {
         const auto ported = PortedPath(LOADOUT);
         // WaW's _load spawn loop: give_model, then maps\_loadout::give_loadout( true ) on the spawned player. T6
@@ -171,7 +203,20 @@ namespace w2b::gsc::port
                 "// T6 calls this where WaW's _load spawn loop calls _loadout::give_loadout( true )",
                 "give_start_weapon( switch_to_weapon )",
                 "{",
-                "    self thread " + ported + "::give_loadout( true );",
+                "    self thread give_loadout( switch_to_weapon );",
+                "}",
+                "",
+                "// A loadout without a switch weapon (BO1 _loadout's zombiemode branch) relies",
+                "// on the engine raising the held gun; T6 spawns the player with none raised",
+                "// and raises only what give_start_weapon( 1 ) switches to.",
+                "give_loadout( switch_to_weapon )",
+                "{",
+                "    self " + ported + "::give_loadout( true );",
+                "    if ( !switch_to_weapon || isdefined( level.player_switchweapon ) )",
+                "        return;",
+                "    primaries = self getweaponslistprimaries();",
+                "    if ( primaries.size )",
+                "        self switchtoweapon( primaries[0] );",
                 "}",
             } :
             std::vector<std::string>{
@@ -234,7 +279,10 @@ namespace w2b::gsc::port
             "    self.talks_in_danger = 0;",
             "    if ( !isdefined( self.pers[\"class\"] ) )",
             "        self.pers[\"class\"] = \"closequarters\";",
-            "    self " + ported + "::give_model( self.pers[\"class\"] );",
+        };
+        const auto steps = CharacterSteps(ported, setViewmodel);
+        lines.insert(lines.end(), steps.begin(), steps.end());
+        const std::vector<std::string> rest{
             "    self set_player_is_female( 0 );",
             "    self setmovespeedscale( 1 );",
             "    // BO2 zombies players get no sprint unless the character hook sets it",
@@ -245,6 +293,7 @@ namespace w2b::gsc::port
             "}",
             "",
         };
+        lines.insert(lines.end(), rest.begin(), rest.end());
         lines.insert(lines.end(), startWeapon.begin(), startWeapon.end());
         lines.push_back("");
         return Join(lines, "\n");
@@ -570,38 +619,53 @@ waw_tesla_network_choke()
         return changed;
     }
 
+    namespace
+    {
+        // a preserved_template_inits entry: a line that sets up BO2's counterpart of a ported source script
+        struct TemplateInit
+        {
+            std::string line;
+            bool client = false;
+            std::string script; // the generated script holding the line; empty for the map's main
+        };
+
+        std::vector<TemplateInit> PreservedTemplateInits(const fs::path& outRoot)
+        {
+            std::vector<TemplateInit> inits;
+            std::error_code error;
+            for (const auto& [module, entries] : ApiSection("preserved_template_inits").items())
+            {
+                if (module == "doc" || !fs::is_regular_file(outRoot / files::FromUtf8(Posix(PortedPath(module)) + ".gsc"), error))
+                    continue;
+                for (const auto& entry : entries)
+                    inits.push_back({S(entry.at("line")), entry.value("client", false), entry.value("script", std::string())});
+            }
+            return inits;
+        }
+    } // namespace
+
     std::vector<std::string> DropPreservedTemplateInits(const fs::path& mainGsc, const fs::path& outRoot, const std::optional<fs::path>& mainCsc)
     {
-        std::map<bool, fs::path> mains{{false, mainGsc}};
-        if (mainCsc)
-            mains[true] = *mainCsc;
-        std::map<bool, std::string> sources;
-        std::error_code error;
-        for (const auto& [client, path] : mains)
-            if (fs::is_regular_file(path, error))
-                sources[client] = ReadTextReplace(path);
+        std::map<fs::path, std::string> sources;
         std::vector<std::string> removed;
-        const auto inits = ApiSection("preserved_template_inits");
-        for (const auto& [module, lines] : inits.items())
+        std::error_code error;
+        for (const auto& init : PreservedTemplateInits(outRoot))
         {
-            if (module == "doc" || !fs::is_regular_file(outRoot / files::FromUtf8(Posix(PortedPath(module)) + ".gsc"), error))
+            const auto path = !init.script.empty() ? outRoot / files::FromUtf8(Posix(init.script) + (init.client ? ".csc" : ".gsc"))
+                              : init.client          ? mainCsc.value_or(fs::path())
+                                                     : mainGsc;
+            if (path.empty() || !fs::is_regular_file(path, error))
                 continue;
-            for (const auto& entry : lines)
+            auto& source = sources.try_emplace(path, ReadTextReplace(path)).first->second;
+            if (Contains(source, init.line + "\n"))
             {
-                const auto* flag = entry.contains("client") ? &entry["client"] : nullptr;
-                const bool client = flag && !flag->is_null() && (flag->is_boolean() ? flag->get<bool>() : flag->is_number() ? flag->get<double>() != 0 : !flag->empty());
-                const auto line = S(entry["line"]);
-                const auto source = sources.find(client);
-                if (source != sources.end() && Contains(source->second, line + "\n"))
-                {
-                    source->second = ReplaceFirst(source->second, line + "\n", "");
-                    removed.push_back(PyStrip(line));
-                }
+                source = ReplaceFirst(source, init.line + "\n", "");
+                removed.push_back(PyStrip(init.line));
             }
         }
-        for (const auto& [client, source] : sources)
-            if (source != ReadTextReplace(mains[client]))
-                files::WriteText(mains[client], source);
+        for (const auto& [path, source] : sources)
+            if (source != ReadTextReplace(path))
+                files::WriteText(path, source);
         return removed;
     }
 

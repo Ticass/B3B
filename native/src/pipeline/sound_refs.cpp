@@ -3,15 +3,14 @@
 
 #include "mapents/map_entity.h"
 #include "amb_stage.h"
-#include "assets/resolver.h"
 #include "core/encoding.h"
 #include "core/regex.h"
 #include "csvtable.h"
 #include "extract/cache.h"
-#include "extract/stockwaw.h"
 #include "gsc/tokens.h"
 #include "modutil.h"
 #include "sound/bank.h"
+#include "stock_resolver.h"
 
 #include <algorithm>
 #include <cstring>
@@ -319,8 +318,8 @@ namespace w2b::pipeline
             uint16_t version = 0;
             if (raw.size() >= 2)
                 std::memcpy(&version, raw.data(), 2);
-            if (raw.size() < 4 || version != 17)
-                throw StepError("WeaponError", "sound notifications require a raw v17 animation");
+            if (raw.size() < 4 || !sound::IsRawXAnimVersion(version))
+                throw StepError("WeaponError", "sound notifications require a raw xanim of version 17 to 19");
             const auto start = sound::NotificationOffsetOf(raw);
             if (start >= raw.size())
                 throw StepError("IndexError", "index out of range");
@@ -387,12 +386,7 @@ namespace w2b::pipeline
         const Names zoneSounds(request.zoneSounds.begin(), request.zoneSounds.end());
         Names compiled(request.compiledSounds.begin(), request.compiledSounds.end());
         const auto& ents = request.ents;
-        Names stockSounds;
-        if (stockWaw)
-            for (const auto& [_, kinds] : stockWaw->Index().items())
-                if (kinds.contains("sound"))
-                    for (const auto& n : kinds["sound"])
-                        stockSounds.insert(n.get<std::string>());
+        const Names stockSounds = stockWaw ? stockWaw->SoundNames() : Names{};
         Names defined = zoneSounds;
         defined.insert(compiled.begin(), compiled.end());
         defined.insert(stockSounds.begin(), stockSounds.end());
@@ -412,20 +406,7 @@ namespace w2b::pipeline
         assets::AssetSet requests;
         for (const auto& n : compiled)
             requests.emplace("sound", n);
-        assets::StockLookup lookup;
-        assets::StockSounds sounds;
-        if (stockWaw)
-        {
-            lookup = [&](const assets::Asset& asset) -> std::optional<assets::StockRoot>
-            {
-                const auto hit = stockWaw->RootFor(asset.first, asset.second);
-                if (!hit)
-                    return std::nullopt;
-                return assets::StockRoot{hit->first, hit->second};
-            };
-            sounds = [&]() { return stockSounds; };
-        }
-        auto result = assets::Expand(extract::ResourceRoot(), request.roots, requests, std::move(lookup), std::move(sounds));
+        auto result = assets::Expand(extract::ResourceRoot(), request.roots, requests, ResolverStock(stockWaw));
         auto& graph = result.report;
         // the report's missing rows are its node rows (Resolver.expand)
         std::set<std::pair<std::string, std::string>> missing;

@@ -1,11 +1,10 @@
 #include "pipeline/geometry_materials.h"
 
-#include "assets/resolver.h"
 #include "core/asset_paths.h"
 #include "extract/cache.h"
-#include "extract/stockwaw.h"
 #include "materials/techsets.h"
 #include "pipeline/bridge_support.h"
+#include "pipeline/stock_resolver.h"
 #include "world/layers.h"
 #include "world/render_world.h"
 
@@ -40,7 +39,7 @@ namespace w2b::pipeline
             if (technique.layers.empty())
                 return 0;
             const int coords = static_cast<int>(std::min<std::size_t>(technique.layers.size(), 5));
-            const auto withNormals = std::ranges::count_if(technique.layers, [](const auto& layer) { return layer.features.contains('n'); });
+            const auto withNormals = std::ranges::count_if(technique.layers, [](const auto& layer) { return layer.features.contains("n"); });
             const auto normals = static_cast<int>(std::clamp<std::ptrdiff_t>(withNormals, 1, std::min(coords, 3)));
             for (int format = 0; format < 12; ++format)
             {
@@ -96,10 +95,7 @@ namespace w2b::pipeline
             assets::AssetSet requests;
             for (const auto& name : names)
                 requests.emplace("material", name);
-            assets::StockLookup lookup;
-            if (stock)
-                lookup = [stock](const assets::Asset& asset) { return stock->RootFor(asset.first, asset.second); };
-            return assets::Expand(extract::ResourceRoot(), roots, requests, std::move(lookup)).roots;
+            return assets::Expand(extract::ResourceRoot(), roots, requests, ResolverStock(stock)).roots;
         }
 
         void ResolveFormats(world::RenderWorld& world, const std::vector<fs::path>& roots, extract::StockWaw* stock, Json& warnings)
@@ -136,7 +132,7 @@ namespace w2b::pipeline
                     continue;
                 if (surface.material.starts_with('*'))
                 {
-                    const auto layers = 1 + std::ranges::count(surface.material, '_');
+                    const auto layers = 1 + std::ranges::count(assets::MaterialId(surface.material), '_');
                     const auto next = offsets.upper_bound(surface.layerOffset);
                     const auto gap = (next == offsets.end() ? static_cast<std::int64_t>(world.layerData.size()) : *next) - surface.layerOffset;
                     if ((layers == 3 || layers == 4) && surface.vertexCount && gap == 24 * surface.vertexCount)

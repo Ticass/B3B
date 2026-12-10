@@ -19,7 +19,7 @@
 #include "physics/physics.h"
 #include "visions/visions.h"
 #include "textures/dds.h"
-#include "textures/iwi6.h"
+#include "textures/iwi_file.h"
 #include "weapons/skeleton.h"
 #include "weapons/stage.h"
 #include "weapons/weapon.h"
@@ -288,6 +288,19 @@ TEST_CASE("a weapon model's cosmetic cull level is dropped, other flags refused"
     CHECK(plain["flags"] == 0);
     auto other = Json::parse(R"({"flags": 18})");
     CHECK_THROWS(w2b::weapons::TranslateModelFlags(other));
+}
+
+TEST_CASE("a BO1 weapon model's generated-LOD and unread flags are dropped", "[pipeline]")
+{
+    using Json = w2b::util::Json;
+    auto viewmodel = Json::parse(R"({"flags": 524288})");
+    w2b::weapons::TranslateModelFlags(viewmodel);
+    CHECK(viewmodel["flags"] == 0);
+    auto arms = Json::parse(R"({"flags": 1572864})");
+    w2b::weapons::TranslateModelFlags(arms);
+    CHECK(arms["flags"] == 0);
+    auto unknown = Json::parse(R"({"flags": 2097152})");
+    CHECK_THROWS(w2b::weapons::TranslateModelFlags(unknown));
 }
 
 TEST_CASE("a weapon named like a model keeps its name outside model calls", "[pipeline]")
@@ -596,10 +609,33 @@ TEST_CASE("an empty WaW dynent constraint slot becomes T6's 511, never an index"
     const Json entry{{"xModel", "clutter_peleliu_bucket"}, {"type", 1}, {"flags", 512}, {"physConstraints", {255, 3, 255, 255}},
                      {"destroyFx", nullptr}, {"quat", {0, 0, 0, 1}}, {"origin", {0, 0, 0}}, {"physPreset", nullptr},
                      {"health", 0}, {"contents", 1}, {"targetname", ""}};
-    physics::WriteDynents(project, Json::array({entry}), Json::object(), "");
+    physics::WriteDynents(project, Json::array({entry}), Json::object(), [](const std::string&) { return std::nullopt; });
     const auto written = Json::parse(files::ReadText(project / "BSP/dynents.json"));
     // T6 walks a dynent's slots until 511; -1 indexed the constraint table and crashed on an explosion
     CHECK(written["dynents"][0]["physConstraints"] == Json::array({511, 3, 511, 511}));
+    std::filesystem::remove_all(project);
+}
+
+TEST_CASE("a dynent keeps only a destroy effect that converted", "[physics]")
+{
+    using namespace w2b;
+    using Json = util::Json;
+    const auto project = std::filesystem::temp_directory_path() / ("w2b-dynent-fx-" + std::to_string(std::random_device{}()));
+    const auto dynent = [](const char* effect)
+    {
+        return Json{{"xModel", "clutter_bottle"}, {"type", 1}, {"flags", 0}, {"physConstraints", {255, 255, 255, 255}},
+                    {"destroyFx", effect}, {"quat", {0, 0, 0, 1}}, {"origin", {0, 0, 0}}, {"physPreset", nullptr},
+                    {"health", 0}, {"contents", 1}, {"targetname", ""}};
+    };
+    const auto converted = [](const std::string& name) -> std::optional<std::string>
+    {
+        return name == "impacts/fx_glass" ? std::optional<std::string>("waw/impacts/fx_glass") : std::nullopt;
+    };
+    const auto report = physics::WriteDynents(project, Json::array({dynent("impacts/fx_glass"), dynent("impacts/fx_absent")}), Json::object(), converted);
+    const auto written = Json::parse(files::ReadText(project / "BSP/dynents.json"));
+    CHECK(written["dynents"][0]["destroyFx"] == "waw/impacts/fx_glass");
+    CHECK(written["dynents"][1]["destroyFx"] == "");
+    CHECK(report["unconverted_fx"] == Json::array({"impacts/fx_absent"}));
     std::filesystem::remove_all(project);
 }
 
@@ -610,9 +646,24 @@ TEST_CASE("an uncompressed 32-bit map IWD image reads as RGBA", "[textures]")
     blob += std::string("\x01\x00\x01\x00\x01\x00", 6);
     blob.resize(28, '\0');
     blob += std::string("\x30\x20\x10\x40", 4);
-    const auto dds = w2b::textures::CompressedIwi6ToDds(blob);
+    const auto dds = w2b::textures::CompressedIwiToDds(blob);
     REQUIRE(dds);
     const auto image = w2b::textures::ReadDds(*dds);
     CHECK(image.format == w2b::textures::Format::rgba);
+    CHECK(image.ConvertPixels(image.payload) == std::string("\x10\x20\x30\x40", 4));
+}
+
+TEST_CASE("a BO1 (IWi 13) image's pixels follow its 48-byte header", "[textures]")
+{
+    std::string blob("IWi\x0d\x01\x02", 6);
+    blob += std::string("\x01\x00\x01\x00\x01\x00", 6);
+    blob.resize(48, '\0');
+    blob += std::string("\x30\x20\x10\x40", 4);
+    const auto header = w2b::textures::ReadIwiFile(blob);
+    REQUIRE(header);
+    CHECK(header->dataOffset == 48);
+    const auto dds = w2b::textures::CompressedIwiToDds(blob);
+    REQUIRE(dds);
+    const auto image = w2b::textures::ReadDds(*dds);
     CHECK(image.ConvertPixels(image.payload) == std::string("\x10\x20\x30\x40", 4));
 }

@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1346,7 +1347,7 @@ namespace BSP
         //}
     }
 
-    void GfxWorldLinker::LoadSunData(GfxWorld& gfxWorld) const
+    bool GfxWorldLinker::LoadSunData(GfxWorld& gfxWorld) const
     {
         // default values taken from mp_dig
         gfxWorld.sunParse.fogTransitionTime = 0.001f;
@@ -1391,48 +1392,101 @@ namespace BSP
         gfxWorld.sunParse.initWorldFog->sunFogPitch = -29.0f;
         gfxWorld.sunParse.initWorldFog->sunFogYaw = 254.0f;
         const auto file = m_search_path.Open(GetFileNameForBSPAsset("lighting.json"));
-        if (file.IsOpen())
+        if (!file.IsOpen())
+            return true;
+        try
         {
             const auto data = json::parse(*file.m_stream);
-            const auto& source = data.at("sun");
-            auto& sun = *gfxWorld.sunParse.initWorldSun;
-            for (unsigned i = 0; i < 3; ++i)
-            {
-                sun.angles.v[i] = source.at("angles").at(i).get<float>();
-                // T6 stores the renderer's linear light, while WaW's source
-                // parameters and translated programs operate in gamma units.
-                const auto color = source.at("sunColor").at(i).get<float>();
-                const auto ambient = source.at("ambientColor").at(i).get<float>();
-                sun.sunCd.v[i] = color * color;
-                sun.ambientColor.v[i] = ambient * ambient;
-            }
-            const auto ambientScale = source.at("ambientScale").get<float>();
-            // T4 sub_705920 removes ambient and the diffuse share before
-            // forming sunDiffuse. Squaring raw sunLight overlights T6 models.
-            const auto strength = std::max(0.0f, (source.at("sunLight").get<float>() - ambientScale)
-                * (1.0f - source.at("diffuseFraction").get<float>()));
-            sun.sunCd.v[3] = strength * strength;
-            sun.ambientColor.v[3] = ambientScale * ambientScale;
-            // T6 sub_728180: hdrControl0.x = 1 / 2^(exposure + 2); lit programs
-            // write sqrt(hdrControl0.x * linear) and every hdr_bloom_apply
-            // composite displays sqrt(4 * buffer^2) (in game, every 2 stops
-            // lower doubles the final pixel). WaW draws gamma colour directly;
-            // the converted lightmaps, light grid, sun and fog hold WaW's
-            // display values squared, shown 1:1 at hdrControl0.x = 1/4.
-            constexpr auto unitScaleExposure = 0.0f;
-            const auto fogScale = std::exp2(-(sun.exposure + 2.0f)) / std::exp2(-(unitScaleExposure + 2.0f));
-            auto& fog = *gfxWorld.sunParse.initWorldFog;
-            for (unsigned i = 0; i < 3; ++i)
-            {
-                // template fog keeps its on-screen colour until map script fog arrives
-                fog.fogColor.v[i] *= fogScale;
-                fog.sunFogColor.v[i] *= fogScale;
-            }
-            sun.exposure = data.value("exposure", unitScaleExposure);
-            const auto name = source.value("name", std::string());
-            std::strncpy(gfxWorld.sunParse.name, name.c_str(), sizeof(gfxWorld.sunParse.name) - 1);
-            con::info("Loaded source sun angles and colors (WaW direct strength {}, exposure {})", strength, sun.exposure);
+            if (data.value("_game", std::string()) == "T5")
+                LoadBlackOpsSun(data.at("sun"), gfxWorld);
+            else
+                LoadWorldAtWarSun(data, gfxWorld);
+            return true;
         }
+        catch (const std::exception& e)
+        {
+            con::error("Invalid source sun in lighting.json: {}", e.what());
+            return false;
+        }
+    }
+
+    // BO1's GfxWorldSunColor is T6's GfxWorldSun with a ground colour, a shadow sample size and a skybox HDR
+    // scale added: the shared fields carry over as they are. The exposure is T6's unit scale (hdrControl0.x = 1/4),
+    // the scale the converted lightmaps are encoded for; BO1's own exposure is not yet measured against it.
+    void GfxWorldLinker::LoadBlackOpsSun(const json& source, GfxWorld& gfxWorld)
+    {
+        auto& sun = *gfxWorld.sunParse.initWorldSun;
+        const auto templateExposure = sun.exposure;
+        sun.control = source.at("control").get<unsigned>();
+        for (unsigned i = 0; i < 3; ++i)
+            sun.angles.v[i] = source.at("angles").at(i).get<float>();
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            sun.ambientColor.v[i] = source.at("ambientColor").at(i).get<float>();
+            sun.sunCd.v[i] = source.at("sunDiffuseColor").at(i).get<float>();
+            sun.sunCs.v[i] = source.at("sunSpecularColor").at(i).get<float>();
+            sun.skyColor.v[i] = source.at("skyColor").at(i).get<float>();
+        }
+        // BO1's lit programs, translated, read T6's hdrControl0.x where BO1 bound its own: BO1 sets it to
+        // exposure / 8 (BlackOps.exe sub_6C22D0, code constant 137 in sub_6C3EE0), T6 to 1 / 2^(exposure + 2)
+        // (t6zm sub_728180). They read only .x.
+        const auto bo1Exposure = source.at("exposure").get<float>();
+        if (!(bo1Exposure > 0.0f))
+            throw std::runtime_error("BO1 sun exposure must be positive, got " + std::to_string(bo1Exposure));
+        sun.exposure = std::log2(8.0f / bo1Exposure) - 2.0f;
+        // template fog keeps its on-screen colour until map script fog arrives (hdrControl0.x = 1 / 2^(exposure + 2))
+        const auto fogScale = std::exp2(sun.exposure - templateExposure);
+        auto& fog = *gfxWorld.sunParse.initWorldFog;
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            fog.fogColor.v[i] *= fogScale;
+            fog.sunFogColor.v[i] *= fogScale;
+        }
+        const auto name = source.value("name", std::string());
+        std::strncpy(gfxWorld.sunParse.name, name.c_str(), sizeof(gfxWorld.sunParse.name) - 1);
+        con::info("Loaded source BO1 sun (BO1 exposure {}, T6 exposure {})", bo1Exposure, sun.exposure);
+    }
+
+    void GfxWorldLinker::LoadWorldAtWarSun(const json& data, GfxWorld& gfxWorld)
+    {
+        const auto& source = data.at("sun");
+        auto& sun = *gfxWorld.sunParse.initWorldSun;
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            sun.angles.v[i] = source.at("angles").at(i).get<float>();
+            // T6 stores the renderer's linear light, while WaW's source
+            // parameters and translated programs operate in gamma units.
+            const auto color = source.at("sunColor").at(i).get<float>();
+            const auto ambient = source.at("ambientColor").at(i).get<float>();
+            sun.sunCd.v[i] = color * color;
+            sun.ambientColor.v[i] = ambient * ambient;
+        }
+        const auto ambientScale = source.at("ambientScale").get<float>();
+        // T4 sub_705920 removes ambient and the diffuse share before
+        // forming sunDiffuse. Squaring raw sunLight overlights T6 models.
+        const auto strength = std::max(0.0f, (source.at("sunLight").get<float>() - ambientScale)
+            * (1.0f - source.at("diffuseFraction").get<float>()));
+        sun.sunCd.v[3] = strength * strength;
+        sun.ambientColor.v[3] = ambientScale * ambientScale;
+        // T6 sub_728180: hdrControl0.x = 1 / 2^(exposure + 2); lit programs
+        // write sqrt(hdrControl0.x * linear) and every hdr_bloom_apply
+        // composite displays sqrt(4 * buffer^2) (in game, every 2 stops
+        // lower doubles the final pixel). WaW draws gamma colour directly;
+        // the converted lightmaps, light grid, sun and fog hold WaW's
+        // display values squared, shown 1:1 at hdrControl0.x = 1/4.
+        constexpr auto unitScaleExposure = 0.0f;
+        const auto fogScale = std::exp2(-(sun.exposure + 2.0f)) / std::exp2(-(unitScaleExposure + 2.0f));
+        auto& fog = *gfxWorld.sunParse.initWorldFog;
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            // template fog keeps its on-screen colour until map script fog arrives
+            fog.fogColor.v[i] *= fogScale;
+            fog.sunFogColor.v[i] *= fogScale;
+        }
+        sun.exposure = data.value("exposure", unitScaleExposure);
+        const auto name = source.value("name", std::string());
+        std::strncpy(gfxWorld.sunParse.name, name.c_str(), sizeof(gfxWorld.sunParse.name) - 1);
+        con::info("Loaded source sun angles and colors (WaW direct strength {}, exposure {})", strength, sun.exposure);
     }
 
     bool GfxWorldLinker::LoadReflectionProbeData(GfxWorld& gfxWorld) const
@@ -1677,7 +1731,7 @@ namespace BSP
 
         LoadModels(*gfxWorld);
 
-        LoadSunData(*gfxWorld);
+        if (!LoadSunData(*gfxWorld)) return nullptr;
 
         LoadDynEntData(*gfxWorld);
 

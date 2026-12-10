@@ -61,6 +61,9 @@ namespace w2b::shaders::runtime
     std::vector<std::pair<int, Resource>> ResourceNames(const std::string& assembly);
     // output components depending on any of the source registers
     std::set<std::pair<std::string, char>> TaintedOutputs(const std::string& assembly, const std::set<std::string>& sources);
+    // the components of a register the listing reads; all four when a line
+    // names it in a way the analysis does not follow per component
+    std::set<char> ReadComponents(const std::string& assembly, const std::string& reg);
     bool WritesComponent(const std::string& assembly, const std::string& reg, char component);
 
     // repr((name, row)) or "None"

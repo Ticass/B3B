@@ -79,6 +79,8 @@ namespace w2b::textures
     IwiImage DdsToIwi(std::string_view bytes, bool faceMajor, bool baseOnly)
     {
         const auto image = ReadDds(bytes);
+        if (image.format == Format::r5g6b5 || image.format == Format::g16r16)
+            throw TextureError("DDS pixel format " + std::to_string(static_cast<unsigned>(image.format)) + " has no IWI code");
         const auto depth = image.volume ? image.depth : 1;
         const auto full = FullMipCount(image.width, image.height, depth);
         const bool complete = image.mipCount >= full && !baseOnly;

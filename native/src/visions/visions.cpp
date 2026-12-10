@@ -1,6 +1,7 @@
 // WaW visions, the LUT atlas and the film overlay (see visions.h).
 #include "visions.h"
 
+#include "bo1_film.h"
 #include "core/asset_paths.h"
 #include "core/encoding.h"
 #include "core/files.h"
@@ -49,6 +50,8 @@ namespace w2b::visions
         // the vec3 fields of WaW's vision table (0x8DD648) the film reads
         const std::set<std::string> VECTOR_FIELDS{"r_filmdarktint", "r_filmlighttint"};
         const std::string FILM_TWEAK_GRADE = "_filmtweak";
+        // the grade of no vision: the frame as rendered
+        const std::string IDENTITY_VISION = "_identity";
 
         std::string Str(fs::path p)
         {
@@ -324,11 +327,11 @@ namespace w2b::visions
             return lines;
         }
 
-        // the vision overlay: the WaW film of the frame
-        std::string PixelHlsl(const Json& fields)
+        // the vision overlay: the film of the frame (film: an HLSL film(float3 x))
+        std::string PixelHlsl(std::vector<std::string> film)
         {
             std::vector<std::string> lines{"Texture2D<float4> scene : register(t0);", "SamplerState scene_sampler : register(s0);"};
-            for (auto& l : FilmHlsl(fields))
+            for (auto& l : film)
                 lines.push_back(std::move(l));
             for (const char* l : {"", "float4 keep_2d(float3 x, float3 y)", "{", "    float3 r = x > 0.0 ? y / max(x, 1e-6) : 1.0;",
                                   "    float a = saturate(min(r.x, min(r.y, r.z)));", "    return float4(saturate(y - a * x), a);", "}", "",
@@ -510,7 +513,8 @@ namespace w2b::visions
         constexpr long long SLOT_1 = 0x101;
 
         // glow.stage: one overlay material per vision (plus the identity vision)
-        Json StageGlow(const fs::path& project, const Json& grading, const fs::path& techsetDump, const std::map<std::string, size_t>& nakedCalls)
+        Json StageGlow(const fs::path& project, const Json& grading, const fs::path& techsetDump, const std::map<std::string, size_t>& nakedCalls,
+                       const source_game::VisionFilm model)
         {
             std::optional<shaders::T6TechniqueSet> base;
             {
@@ -557,7 +561,7 @@ namespace w2b::visions
             while (!base->techniques[slot].technique)
                 slot++;
             Json report{{"overlays", Json::object()}, {"glow", Json::object()}, {"notes", Json::object()}, {"materials", Json::array()}, {"errors", Json::array()}, {"technique_donor", base->name}};
-            std::map<std::string, Json> visions{{"_identity", Json{{"r_filmenable", "0"}}}};
+            std::map<std::string, Json> visions{{IDENTITY_VISION, Json{{"r_filmenable", "0"}}}};
             for (const auto& [name, fields] : grading.items())
                 visions[name] = fields;
 
@@ -627,7 +631,9 @@ namespace w2b::visions
                     if (vision != *chainVision)
                         notes.push_back("glow cutoff, desaturation and radius are " + *chainVision + "'s (one T6 bloom chain); intensity is this vision's");
                 }
-                const auto code = shaders::CompileHlsl(PixelHlsl(fields), "ps_5_0");
+                // the identity overlay draws no film in either game
+                const bool bo1 = model == source_game::VisionFilm::BlackOps && vision != IDENTITY_VISION;
+                const auto code = shaders::CompileHlsl(PixelHlsl(bo1 ? bo1::FilmHlsl(bo1::ReadGrade(fields)) : FilmHlsl(fields)), "ps_5_0");
                 const auto shader = "waw/overlay_" + hash::Sha256Hex(code).substr(0, 20);
                 const auto target = project / "shader_bin" / files::FromUtf8("ps_" + shader + ".cso");
                 fs::create_directories(target.parent_path());
@@ -979,7 +985,7 @@ namespace w2b::visions
                 grading[FILM_TWEAK_GRADE] = tweak;
                 report["film_tweak"] = tweak;
             }
-            const auto overlays = StageGlow(project, grading, *techsetDump, nakedCalls);
+            const auto overlays = StageGlow(project, grading, *techsetDump, nakedCalls, request.film);
             init.emplace_back("    level.waw2bo2_vision_overlays = [];");
             for (const auto& [name, material] : overlays["overlays"].items())
             {
@@ -995,7 +1001,7 @@ namespace w2b::visions
             // chain, carries each vision's glow intensity in its alpha
             const bool chain = overlays.contains("glow_chain");
             size_t index = 0;
-            std::vector<std::string> order{"_identity"};
+            std::vector<std::string> order{IDENTITY_VISION};
             for (const auto& [name, _] : report["visions"].items())
                 order.push_back(name);
             for (auto& g : grades)
@@ -1012,6 +1018,13 @@ namespace w2b::visions
                 }
                 index++;
             }
+        }
+        else if (request.film == source_game::VisionFilm::BlackOps)
+        {
+            // only the overlay draws BO1's film; the LUT path holds WaW's
+            report["errors"].push_back("BO1 vision film needs the T6 technique dump (the vision overlay): visions drawn unfilmed");
+            for (auto& g : grades)
+                g = Json{{"r_filmenable", "0"}};
         }
         init.emplace_back("}");
         init.emplace_back("");

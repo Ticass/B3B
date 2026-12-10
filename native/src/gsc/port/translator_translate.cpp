@@ -494,7 +494,7 @@ namespace w2b::gsc::port
         const long long stop = end.value_or(static_cast<long long>(tokens.size())) - 1;
         for (long long i = std::max(start, 1LL); i < stop; i++)
         {
-            if (At(tokens, i).text != "%" || At(tokens, i + 1).kind != Kind::Ident || !In(At(tokens, i - 1).text, {"(", ",", "=", "[", "return", "[["}))
+            if (!IsAnimationReference(tokens, i))
                 continue;
             const auto name = At(tokens, i + 1).Low();
             if (available.count(name))

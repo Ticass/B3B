@@ -136,6 +136,55 @@ namespace w2b::world
             return along > 0 && outer * outer * distance <= along * along;
         }
 
+        constexpr std::uint8_t noPrimaryLight = 255; // T6 counts it toward the sun (sub_757600)
+
+        // Points a quarter cell from the grid point toward each corner of its cell.
+        constexpr std::array<Vec3, 8> VisibilitySamples()
+        {
+            std::array<Vec3, 8> offsets{};
+            for (unsigned bits = 0; bits < offsets.size(); ++bits)
+                for (std::size_t axis = 0; axis < cellSize.size(); ++axis)
+                    offsets[bits][axis] = ((bits >> axis) & 1 ? 0.25 : -0.25) * cellSize[axis];
+            return offsets;
+        }
+
+        Vec3 GridPoint(const Cell& key)
+        {
+            Vec3 position;
+            for (std::size_t axis = 0; axis < position.size(); ++axis)
+                position[axis] = key[axis] * cellSize[axis] - gridOffset;
+            return position;
+        }
+
+        bool SeesLight(const WorldTracer& tracer, const LightSource& light, const Vec3& at)
+        {
+            if (light.towardSun)
+                return tracer.VisibleToward(at, *light.towardSun);
+            // Stops just short of the origin, which often sits inside the light's own fixture.
+            Vec3 end;
+            for (std::size_t axis = 0; axis < end.size(); ++axis)
+                end[axis] = light.origin[axis] + 0.01 * (at[axis] - light.origin[axis]);
+            return tracer.Visible(at, end);
+        }
+
+        std::uint8_t EntryVisibility(const LightGrid& grid, const WorldTracer& tracer, std::span<const LightSource> lights,
+                                     const Cell& key, const std::uint8_t primary)
+        {
+            if (!primary)
+                return 0;
+            const std::size_t index = primary == noPrimaryLight ? grid.sun : primary;
+            if (index >= lights.size())
+                throw std::runtime_error("light grid entry names primary light " + std::to_string(index) + " of " +
+                                         std::to_string(lights.size()));
+            static constexpr auto samples = VisibilitySamples();
+            const auto centre = GridPoint(key);
+            const auto seen = std::ranges::count_if(samples, [&](const Vec3& offset)
+            {
+                return SeesLight(tracer, lights[index], {centre[0] + offset[0], centre[1] + offset[1], centre[2] + offset[2]});
+            });
+            return static_cast<std::uint8_t>(std::nearbyint(255.0 * static_cast<double>(seen) / samples.size()));
+        }
+
         using Columns = std::map<std::pair<int, int>, int>;
 
         bool BelowGrid(const LightGrid& grid, const Columns& columns, const ModelCell& cell)
@@ -375,6 +424,42 @@ namespace w2b::world
         summary["traced_points"] = points.size();
         summary["hidden_points_filled"] = written;
         return palette;
+    }
+
+    std::vector<LightSource> ReadLightSources(const util::Json& lights)
+    {
+        std::vector<LightSource> sources;
+        sources.reserve(lights.size());
+        for (const auto& light : lights)
+        {
+            const auto origin = light.at("origin").get<Vec3>();
+            if (light.at("type").get<int>() != 1)
+            {
+                sources.push_back({origin, std::nullopt});
+                continue;
+            }
+            // The sun's dir points toward it: (cos p cos y, cos p sin y, -sin p) of the map's sundirection (p, y).
+            const auto dir = light.at("dir").get<Vec3>();
+            const auto length = std::sqrt(Dot(dir, dir));
+            if (!(length > 0))
+                throw std::runtime_error("the sun primary light has no direction");
+            sources.push_back({origin, Vec3{dir[0] / length, dir[1] / length, dir[2] / length}});
+        }
+        return sources;
+    }
+
+    void TracePrimaryVisibility(LightGrid& grid, const WorldTracer& tracer, std::span<const LightSource> lights)
+    {
+        const std::vector<std::pair<Cell, std::uint32_t>> points(grid.points.begin(), grid.points.end());
+        std::vector<std::uint8_t> seen(points.size());
+        parallel::For(points.size(), [&](const std::size_t i)
+        {
+            const auto& [key, entry] = points[i];
+            seen[i] = EntryVisibility(grid, tracer, lights, key, grid.entries[entry].primary);
+        });
+        grid.visibility.assign(grid.entries.size(), 0);
+        for (std::size_t i = 0; i < points.size(); ++i)
+            grid.visibility[points[i].second] = seen[i];
     }
 
     ModelGridSamples SampleModelLighting(const LightGrid& grid, util::Json& placements, const WorldTracer& tracer,

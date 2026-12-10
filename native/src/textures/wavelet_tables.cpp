@@ -42,13 +42,15 @@ namespace w2b::textures
     WaveletTables LoadWaveletTables(const files::fs::path& binary)
     {
         // Only the prefix signatures are built in. Read the tables from the
-        // user's AssetViewer and verify that every expanded prefix agrees.
+        // user's binary (WaW's AssetViewer; BO1's BlackOps.exe holds the same
+        // books at 0xb39450, 0xb3d450, 0xb41450, read by its decoder sub_747BA0)
+        // and verify that every expanded prefix agrees.
         constexpr std::array<std::string_view, 3> signatures{
             "0c000600000003000a0006000700060004000500020005000900060001000500",
             "1e000a00020004000100030000000200040005001f000b00ffff030000000200",
             "0080040000000100010004000000010007000700000001000b00080000000100"};
         const auto path = files::fs::weakly_canonical(binary);
-        const auto error = "missing/ambiguous WaW wavelet codebook in " + files::Utf8(path);
+        const auto error = "missing/ambiguous wavelet codebook in " + files::Utf8(path);
         std::string bytes;
         if (!files::ReadBytes(path, bytes))
             throw std::runtime_error("cannot read " + files::Utf8(path));

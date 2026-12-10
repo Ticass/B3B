@@ -119,12 +119,25 @@ namespace w2b::gsc::port
         return "waw_anim_" + Lower(name);
     }
 
+    // T4 grammar (docs/T4_SCRIPT_LANGUAGE.md): `% name` is a primary expression, and `%` is modulo only
+    // after a token that ends an operand
+    bool IsAnimationReference(const Tokens& tokens, const long long i)
+    {
+        if (i < 1 || At(tokens, i).text != "%" || At(tokens, i + 1).kind != Kind::Ident)
+            return false;
+        const auto& previous = At(tokens, i - 1);
+        if (previous.kind == Kind::Ident)
+            return In(previous.Low(), {"return", "case", "wait"});
+        if (previous.kind == Kind::Number || previous.kind == Kind::String || previous.kind == Kind::Path)
+            return false;
+        return previous.text != ")" && previous.text != "]";
+    }
+
     std::set<std::string> AnimationNames(const Tokens& tokens)
     {
         std::set<std::string> names;
         for (long long i = 1; i < Len(tokens) - 1; i++)
-            if (At(tokens, i).text == "%" && At(tokens, i + 1).kind == Kind::Ident
-                && In(At(tokens, i - 1).text, {"(", ",", "=", "[", "return", "[["}))
+            if (IsAnimationReference(tokens, i))
                 names.insert(At(tokens, i + 1).Low());
         return names;
     }
@@ -142,7 +155,7 @@ namespace w2b::gsc::port
                 At(tokens, i + 1).text = "\"" + tree + "\"";
                 At(tokens, i + 1).kind = Kind::String;
             }
-            else if (t.text == "%" && At(tokens, i + 1).kind == Kind::Ident && In(At(tokens, i - 1).text, {"(", ",", "=", "[", "return", "[["}))
+            else if (IsAnimationReference(tokens, i))
             {
                 t.text = "";
                 At(tokens, i + 1).text = "\"" + At(tokens, i + 1).text + "\"";
@@ -719,7 +732,7 @@ namespace w2b::gsc::port
     bool UsesAnimations(const Tokens& tokens, const long long start, const long long end)
     {
         for (long long i = start + 1; i < end; i++)
-            if (At(tokens, i).text == "%" && At(tokens, i + 1).kind == Kind::Ident && In(At(tokens, i - 1).text, {"(", ",", "=", "[", "return", "[["}))
+            if (IsAnimationReference(tokens, i))
                 return true;
         return false;
     }

@@ -33,7 +33,7 @@ namespace w2b::models
                 const auto material = weapons::ReadAssetJson(source);
                 if (!material.value("techniqueSet", std::string{}).starts_with("waw/"))
                     continue;
-                auto output = "waw_world/" + name;
+                auto output = "waw_world/" + std::string(assets::MaterialId(name));
                 std::ranges::replace(output, '*', '_');
                 const auto relative = assets::MaterialPath(output);
                 weapons::CopySource(source, project / relative);

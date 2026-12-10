@@ -1,7 +1,7 @@
 #include "textures/wavelet.h"
 
 #include "textures/iwi.h"
-#include "textures/iwi6.h"
+#include "textures/iwi_file.h"
 
 #include <algorithm>
 #include <bit>
@@ -58,7 +58,7 @@ namespace w2b::textures
             void Consume(unsigned count)
             {
                 if (available_ < count)
-                    throw TextureError("truncated WaW wavelet bitstream");
+                    throw TextureError("truncated wavelet bitstream");
                 buffer_ >>= count;
                 available_ -= count;
             }
@@ -157,9 +157,9 @@ namespace w2b::textures
 
     std::string WaveletToDds(std::string_view blob, const WaveletTables& tables)
     {
-        const auto header = ReadIwi6(blob);
-        if (!header || !IsWaveletIwi6(blob))
-            throw TextureError("not a WaW wavelet IWI6");
+        const auto header = ReadIwiFile(blob);
+        if (!header || !IsWaveletIwi(blob))
+            throw TextureError("not a wavelet IWI");
         if (header->flags & volumeMap || header->depth != 1)
             throw TextureError("volume wavelet IWI is not supported");
         const auto width = header->width, height = header->height;
@@ -173,7 +173,7 @@ namespace w2b::textures
         const auto faces = cube ? 6u : 1u;
         const auto count = header->flags & noMipmaps ? 1u : FullMipCount(width, height);
         std::vector<std::string> levels(count), parents(faces);
-        BitReader stream(blob.substr(28));
+        BitReader stream(blob.substr(header->dataOffset));
         for (unsigned mip = count; mip-- > 0;)
         {
             const auto w = std::max(1u, width >> mip), h = std::max(1u, height >> mip);

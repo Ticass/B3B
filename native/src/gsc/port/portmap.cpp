@@ -82,6 +82,19 @@ namespace w2b::gsc::port
         {
             sources.parsed->erase(key);
         }
+
+        // The T6 actor family of a source AI type: the template named for it (WaW's "human", "dog"), or the
+        // one whose BO2 aitype declares the same self.type (BO1 names its types as BO2 does: "zombie",
+        // "zombie_dog", as zm_nuked_basic_01 and zombie_dog set them).
+        std::optional<std::string> ActorFamily(const ActorTemplates& templates, const std::string& kind)
+        {
+            if (templates.contains(kind))
+                return kind;
+            for (const auto& [family, tmpl] : templates)
+                if (!tmpl.empty() && zombieappearance::SourceActorKind(tmpl) == kind)
+                    return family;
+            return std::nullopt;
+        }
     } // namespace
 
     Sources DeepCopy(const Sources& sources)
@@ -387,6 +400,7 @@ namespace w2b::gsc::port
             report.rewrites["source Tesla chain -> native zombie damage callback"] += 1;
         }
         const bool appearance = HasWawAppearance(sources);
+        const auto setViewmodel = appearance ? tr.ExtractEntry(ZOMBIE_SPAWN_LOOP, "player_set_viewmodel") : std::nullopt;
         if (appearance)
             tr.Want(LOADOUT);
         else
@@ -537,7 +551,7 @@ namespace w2b::gsc::port
         files::WriteText(outDir / "_waw2bo2_oneway.gsc", oneway::OnewaySource());
         files::WriteText(outDir / "_waw2bo2_water_bullets.gsc", waterbullets::WaterBulletsSource({}));
         if (appearance)
-            files::WriteText(outDir / "_waw2bo2_characters.gsc", CharactersSource(HasWawGiveLoadout(sources)));
+            files::WriteText(outDir / "_waw2bo2_characters.gsc", CharactersSource(HasWawGiveLoadout(sources), setViewmodel));
         std::vector<std::string> melee;
         for (const auto& [perk, weapon] : ALTMELEE_WEAPONS)
         {
@@ -582,20 +596,21 @@ namespace w2b::gsc::port
             {
                 const auto kindIt = actorKinds.find(name);
                 const auto kind = kindIt == actorKinds.end() ? std::string("human") : kindIt->second;
-                auto t = templates.find(kind);
+                const auto family = ActorFamily(templates, kind);
+                auto t = templates.find(family.value_or("human"));
                 if (t == templates.end() || t->second.empty())
                     t = templates.find("human");
                 if (t == templates.end())
                     throw std::runtime_error("T6 actor template missing");
                 const auto& tmpl = t->second;
-                if (!templates.count(kind))
-                    report.errors.push_back("aitype\\" + name + ": no native T6 actor family for WaW AI type '" + kind + "'; built on the human zombie actor");
+                if (!family)
+                    report.errors.push_back("aitype\\" + name + ": no native T6 actor family for source AI type '" + kind + "'; built on the human zombie actor");
                 const auto actor = zombieappearance::ActorName(name);
                 files::WriteText(outRoot / "aitype" / files::FromUtf8(actor + ".gsc"), zombieappearance::NativeActor(tmpl, PortedPath("aitype\\" + name)));
                 const auto tree = zombieappearance::TemplateTree(tmpl);
                 files::WriteText(outRoot / "aitype/clientscripts" / files::FromUtf8(actor + ".csc"), zombieappearance::NativeClientActor(name, tree));
-                if (templates.count(kind) && kind != "human")
-                    report.nativeActorTrees[tree] = kind;
+                if (family && *family != "human")
+                    report.nativeActorTrees[tree] = *family;
             }
         }
         Phase("FixArity(outRoot, api, &report);");

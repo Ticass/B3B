@@ -25,13 +25,6 @@ namespace w2b::assets
             Path file, owner;
         };
 
-        int ZonePriority(std::string_view zone)
-        {
-            if (zone.starts_with("nazi_zombie"))
-                return 0;
-            return zone.starts_with("localized") ? 2 : 1;
-        }
-
         bool SameComponent(const Path& left, const Path& right)
         {
 #ifdef _WIN32
@@ -51,8 +44,8 @@ namespace w2b::assets
         class Resolver
         {
         public:
-            Resolver(const Path& base, std::vector<Path> sourceRoots, StockLookup lookup, StockSounds sounds)
-                : lookup_(std::move(lookup)), stockSounds_(std::move(sounds)), reader_(base), sourceRoots_(std::move(sourceRoots))
+            Resolver(const Path& base, std::vector<Path> sourceRoots, Stock stock)
+                : stock_(std::move(stock)), reader_(base), sourceRoots_(std::move(sourceRoots))
             {
             }
 
@@ -101,8 +94,8 @@ namespace w2b::assets
             std::vector<Path> Roots() const
             {
                 auto sorted = stockRoots_;
-                std::ranges::sort(sorted, {}, [](const StockRoot& hit) {
-                    return std::pair{ZonePriority(hit.first), std::string_view(hit.first)};
+                std::ranges::sort(sorted, {}, [this](const StockRoot& hit) {
+                    return std::pair{stock_.zoneRank ? stock_.zoneRank(hit.first) : 0, std::string_view(hit.first)};
                 });
                 auto roots = sourceRoots_;
                 for (const auto& [_, root] : sorted)
@@ -112,9 +105,9 @@ namespace w2b::assets
 
             std::optional<StockRoot> Fetch(const Asset& asset)
             {
-                if (!lookup_)
+                if (!stock_.lookup)
                     return std::nullopt;
-                auto result = lookup_(asset);
+                auto result = stock_.lookup(asset);
                 if (result)
                 {
                     const auto known = std::ranges::find(stockRoots_, result->first, &StockRoot::first);
@@ -184,10 +177,10 @@ namespace w2b::assets
                     }
                     add(entry->second);
                 }
-                if (stockSounds_)
+                if (stock_.sounds)
                 {
                     if (!indexedSounds_)
-                        indexedSounds_ = stockSounds_();
+                        indexedSounds_ = stock_.sounds();
                     add(*indexedSounds_);
                 }
             }
@@ -236,8 +229,7 @@ namespace w2b::assets
                 return reader_.Read(asset.first, source.file);
             }
 
-            StockLookup lookup_;
-            StockSounds stockSounds_;
+            Stock stock_;
             DependencyReader reader_;
             std::vector<Path> sourceRoots_;
             std::vector<StockRoot> stockRoots_;
@@ -248,8 +240,8 @@ namespace w2b::assets
         };
     }
 
-    AssetGraph Expand(const Path& base, const std::vector<Path>& sourceRoots, const AssetSet& requests, StockLookup lookup, StockSounds sounds)
+    AssetGraph Expand(const Path& base, const std::vector<Path>& sourceRoots, const AssetSet& requests, Stock stock)
     {
-        return Resolver(base, sourceRoots, std::move(lookup), std::move(sounds)).Run(requests);
+        return Resolver(base, sourceRoots, std::move(stock)).Run(requests);
     }
 }

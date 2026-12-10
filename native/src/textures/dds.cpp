@@ -33,9 +33,11 @@ namespace w2b::textures
         {
             switch (format)
             {
-            case Format::rgba: return 4;
+            case Format::rgba:
+            case Format::g16r16: return 4;
             case Format::rgb: return 3;
-            case Format::luminanceAlpha: return 2;
+            case Format::luminanceAlpha:
+            case Format::r5g6b5: return 2;
             case Format::luminance:
             case Format::alpha: return 1;
             default: return 0;
@@ -139,6 +141,17 @@ namespace w2b::textures
             if ((flags & alpha) && !(flags & rgb) && bits == 8)
             {
                 image.format = Format::alpha;
+                return;
+            }
+            const std::array packed{r, U32(bytes, 96), U32(bytes, 100)};
+            if ((flags & rgb) && !hasAlpha && bits == 16 && packed == std::array{0xf800u, 0x07e0u, 0x001fu})
+            {
+                image.format = Format::r5g6b5;
+                return;
+            }
+            if ((flags & rgb) && !hasAlpha && bits == 32 && packed == std::array{0x0000ffffu, 0xffff0000u, 0u})
+            {
+                image.format = Format::g16r16;
                 return;
             }
             if (!(flags & rgb) || (bits != 24 && bits != 32))

@@ -17,7 +17,7 @@ namespace w2b::pipeline
 
     namespace
     {
-        // what the stage reads: dumped kinds (extract::WAW_ASSETS), the impact table and the HUD menus
+        // what the stage reads: dumped kinds (extract::MapAssets), the impact table and the HUD menus
         const std::set<std::string> READ{"clipmap",  "clipmap_pvs", "mapents", "gfxworld", "gameworldsp", "material", "techniqueset", "image", "fx", "xmodel",
                                          "weapon",   "xanim",       "sound",   "loadedsound", "rawfile", "comworld", "lightdef", "physpreset",
                                          "physconstraints", "snddriverglobals", "localize", "stringtable", "font", "impactfx", "menu", "menulist", "destructibledef"};

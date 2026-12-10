@@ -510,7 +510,7 @@ namespace w2b::strings
                 const auto zones = stock->ZonesDefining("localize", key);
                 if (!zones.empty())
                     // the shared stock cache is dumped without localize assets
-                    addRoot(DumpZone(stock->wawRoot / "zone" / "english" / files::FromUtf8(zones[0] + ".ff"), stock->unlinker, work, {stock->wawRoot / "main"}));
+                    addRoot(DumpZone(stock->ZoneFile(zones[0]), stock->unlinker, work, {stock->wawRoot / "main"}));
             }
         }
         for (const auto& root : rawRoots)

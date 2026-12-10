@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 
 namespace w2b::materials
 {
@@ -10,15 +11,24 @@ namespace w2b::materials
         constexpr bool Digit(char value) { return value >= '0' && value <= '9'; }
         constexpr bool Letter(char value) { return value >= 'a' && value <= 'z'; }
 
-        bool LayerToken(std::string_view token)
+        // A layer token: its blend letter and index, then features, each a lowercase name and a digit
+        // (r0c0n0s0; BO1 names have two-letter features: r0c0n0s0sc0x0).
+        std::optional<Layer> ParseLayer(std::string_view token)
         {
-            if (token.size() < 2 || token.size() % 2 || std::string_view("rbtam").find(token[0]) == token.npos ||
-                !Digit(token[1]))
-                return false;
-            for (std::size_t i = 2; i < token.size(); i += 2)
-                if (!Letter(token[i]) || !Digit(token[i + 1]))
-                    return false;
-            return true;
+            if (token.size() < 2 || std::string_view("rbtam").find(token[0]) == token.npos || !Digit(token[1]))
+                return std::nullopt;
+            Layer layer{token[0], static_cast<unsigned>(token[1] - '0'), {}};
+            for (std::size_t at = 2; at < token.size();)
+            {
+                auto end = at;
+                while (end < token.size() && Letter(token[end]))
+                    ++end;
+                if (end == at || end == token.size() || !Digit(token[end]))
+                    return std::nullopt;
+                layer.features.emplace(token.substr(at, end - at));
+                at = end + 1;
+            }
+            return layer;
         }
 
         std::vector<std::string_view> Split(std::string_view token)
@@ -49,7 +59,7 @@ namespace w2b::materials
         auto tokens = Split(name);
         const auto last = tokens.back();
         if (last.size() == 8 && std::ranges::all_of(last, [](char c) { return Letter(c) || Digit(c); }) &&
-            !LayerToken(last))
+            !ParseLayer(last))
             tokens.pop_back();
         result.lit = tokens.size() >= 2 && (tokens[0] == "l" || tokens[0] == "lit") &&
                      (tokens[1] == "sm" || tokens[1] == "hsm");
@@ -67,16 +77,10 @@ namespace w2b::materials
             result.family = Family::layered;
         for (std::size_t i = 2; i < tokens.size(); ++i)
         {
-            const auto token = tokens[i];
-            if (!LayerToken(token))
-            {
-                result.modifiers.emplace_back(token);
-                continue;
-            }
-            Layer layer{token[0], static_cast<unsigned>(token[1] - '0'), {}};
-            for (std::size_t ch = 2; ch < token.size(); ch += 2)
-                layer.features.insert(token[ch]);
-            result.layers.push_back(std::move(layer));
+            if (auto layer = ParseLayer(tokens[i]))
+                result.layers.push_back(std::move(*layer));
+            else
+                result.modifiers.emplace_back(tokens[i]);
         }
         return result;
     }
