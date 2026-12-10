@@ -487,11 +487,13 @@ index 32087c18..3947c57f 100644
  
 diff --git a/src/ObjWriting/Game/T4/Maps/WorldConverterDumperT4.cpp b/src/ObjWriting/Game/T4/Maps/WorldConverterDumperT4.cpp
 new file mode 100644
-index 00000000..d2d2e948
+index 00000000..b3ceceb5
 --- /dev/null
 +++ b/src/ObjWriting/Game/T4/Maps/WorldConverterDumperT4.cpp
-@@ -0,0 +1,703 @@
+@@ -0,0 +1,640 @@
 +#include "WorldConverterDumperT4.h"
++
++#include "Maps/WorldInterchange.h"
 +
 +#include <array>
 +#include <algorithm>
@@ -506,53 +508,7 @@ index 00000000..d2d2e948
 +#include <nlohmann/json.hpp>
 +
 +using namespace T4;
-+
-+namespace
-+{
-+    constexpr std::array<char, 8> MAGIC{'W', '2', 'B', 'S', 'P', '0', '0', '1'};
-+
-+    template <typename T> void Write(std::ostream& stream, const T& value)
-+    {
-+        stream.write(reinterpret_cast<const char*>(&value), sizeof(value));
-+        if (!stream)
-+            throw std::runtime_error("Could not write WaW world interchange data");
-+    }
-+
-+    template <typename T> void WriteArray(std::ostream& stream, const T* values, const size_t count)
-+    {
-+        if (count && !values)
-+            throw std::runtime_error("WaW world asset contains a null array");
-+        stream.write(reinterpret_cast<const char*>(values), static_cast<std::streamsize>(sizeof(T) * count));
-+        if (!stream)
-+            throw std::runtime_error("Could not write WaW world interchange array");
-+    }
-+
-+    void WriteString(std::ostream& stream, const char* value)
-+    {
-+        // A leading comma is OAT's internal asset-reference marker. Material
-+        // dumpers remove it before writing JSON, so the world interchange
-+        // format must use the same canonical asset name.
-+        const std::string text = value && value[0] == ',' ? std::string(value + 1) : (value ? value : "");
-+        if (text.size() > UINT32_MAX)
-+            throw std::runtime_error("WaW asset name is too long");
-+        Write(stream, static_cast<uint32_t>(text.size()));
-+        stream.write(text.data(), static_cast<std::streamsize>(text.size()));
-+    }
-+
-+    std::string OutputName(const std::string& assetName, const char* suffix)
-+    {
-+        return std::format("waw2bo2/{}{}", assetName, suffix);
-+    }
-+
-+    void WritePlane(std::ostream& stream, const float x, const float y, const float z, const float distance, const uint32_t material)
-+    {
-+        Write(stream, x);
-+        Write(stream, y);
-+        Write(stream, z);
-+        Write(stream, distance);
-+        Write(stream, material);
-+    }
-+} // namespace
++using namespace world_converter::interchange;
 +
 +namespace world_converter
 +{
@@ -596,7 +552,7 @@ index 00000000..d2d2e948
 +            return;
 +
 +        auto& stream = *file;
-+        WriteArray(stream, MAGIC.data(), MAGIC.size());
++        WriteArray(stream, WORLD_MAGIC.data(), WORLD_MAGIC.size());
 +        Write(stream, uint32_t{6});
 +        Write(stream, world->vertexCount);
 +        Write(stream, static_cast<uint32_t>(world->indexCount));
@@ -802,8 +758,7 @@ index 00000000..d2d2e948
 +        const auto gridFile = context.OpenAssetFile(OutputName(asset.m_name, ".lightgrid.bin"));
 +        if (!gridFile) return;
 +        auto& gs = *gridFile;
-+        constexpr std::array<char, 8> gridMagic{'W','2','B','L','G','R','D','1'};
-+        WriteArray(gs, gridMagic.data(), gridMagic.size());
++        WriteArray(gs, LIGHT_GRID_MAGIC.data(), LIGHT_GRID_MAGIC.size());
 +        Write(gs, uint32_t{1});
 +        Write(gs, static_cast<uint32_t>(grid.hasLightRegions));
 +        Write(gs, grid.sunPrimaryLightIndex);
@@ -907,7 +862,7 @@ index 00000000..d2d2e948
 +            return;
 +
 +        auto& stream = *file;
-+        WriteArray(stream, MAGIC.data(), MAGIC.size());
++        WriteArray(stream, WORLD_MAGIC.data(), WORLD_MAGIC.size());
 +        // v5 has the v4 payload, but guarantees shared leaf-brush branches
 +        // were visited. Readers must not guess ownership from local bounds.
 +        // v6 appends the compiled walkable bit of every triangle edge.
@@ -1141,24 +1096,6 @@ index 00000000..d2d2e948
 +            Write(stream, leaf.terrainContents);
 +        }
 +    }
-+    namespace
-+    {
-+        std::string JsonString(const std::string& value)
-+        {
-+            std::string out = "\"";
-+            for (const auto ch : value)
-+            {
-+                if (ch == '"' || ch == '\\')
-+                    out += '\\';
-+                if (static_cast<unsigned char>(ch) < 0x20)
-+                    out += std::format("\\u{:04x}", static_cast<unsigned char>(ch));
-+                else
-+                    out += ch;
-+            }
-+            return out + "\"";
-+        }
-+    } // namespace
-+
 +    void PathDataDumperT4::DumpAsset(AssetDumpingContext& context, const XAssetInfo<GameWorldSp>& asset)
 +    {
 +        const auto& path = asset.Asset()->path;
@@ -1589,6 +1526,1031 @@ index 00000000..64ce35b2
 +        void DumpAsset(AssetDumpingContext& context, const XAssetInfo<T4::snd_alias_list_t>& asset) override;
 +    };
 +}
+diff --git a/src/ObjWriting/Game/T5/Maps/WorldConverterDumperT5.cpp b/src/ObjWriting/Game/T5/Maps/WorldConverterDumperT5.cpp
+new file mode 100644
+index 00000000..2627bc7b
+--- /dev/null
++++ b/src/ObjWriting/Game/T5/Maps/WorldConverterDumperT5.cpp
+@@ -0,0 +1,852 @@
++#include "WorldConverterDumperT5.h"
++
++#include "Maps/WorldInterchange.h"
++
++#include <algorithm>
++#include <cstdint>
++#include <format>
++#include <iomanip>
++#include <map>
++#include <nlohmann/json.hpp>
++#include <ostream>
++#include <set>
++#include <stdexcept>
++#include <string>
++#include <utility>
++#include <vector>
++
++using namespace T5;
++using namespace world_converter::interchange;
++
++namespace
++{
++    using nlohmann::json;
++
++    // The interchange formats predate T5; these are the versions whose
++    // payload a T5 world fills completely.
++    constexpr uint32_t GFX_WORLD_VERSION = 6;
++    constexpr uint32_t CLIP_MAP_VERSION = 9;
++    // T5's GfxCompressedLightGridColors has T4's 56x3 byte shape, but its
++    // colour encoding has not been measured against BO1's renderer yet, so
++    // the grid carries its own version: a T4-only reader refuses it instead
++    // of lighting the map with misread colours.
++    constexpr uint32_t T5_LIGHT_GRID_VERSION = 2;
++
++    int Byte(const char value)
++    {
++        return static_cast<unsigned char>(value);
++    }
++
++    json Floats(const float* values, const int count)
++    {
++        json out = json::array();
++        for (int i = 0; i < count; ++i)
++            out.push_back(values[i]);
++        return out;
++    }
++
++    std::string ZoneString(const AssetDumpingContext& context, const unsigned id)
++    {
++        const auto& strings = context.m_zone.m_script_strings;
++        return id && id < strings.Count() ? strings.Value(id) : std::string();
++    }
++
++    std::string AssetName(const char* name)
++    {
++        return name ? name : "";
++    }
++
++    // T4 brush sides index the clip material table; T5 brush sides carry their
++    // surface and content flags inline. Readers only take flags from a brush
++    // side's material, so each side points at a table entry with exactly its
++    // flags: a source material when one matches, otherwise an unnamed entry
++    // appended after the source table (terrain triangles keep indexing the
++    // source entries, whose names they use).
++    class BrushSideMaterials
++    {
++    public:
++        explicit BrushSideMaterials(const clipMap_t& clip)
++            : m_clip(clip)
++        {
++            for (uint32_t i = 0; i < clip.numMaterials; ++i)
++                m_index.try_emplace(Key(clip.materials[i].surfaceFlags, clip.materials[i].contentFlags), i);
++            for (uint16_t b = 0; b < clip.numBrushes; ++b)
++            {
++                const auto& brush = clip.brushes[b];
++                for (int side = 0; side < 2; ++side)
++                    for (int axis = 0; axis < 3; ++axis)
++                        Add(brush.axial_sflags[side][axis], brush.axial_cflags[side][axis]);
++                for (uint32_t s = 0; s < brush.numsides; ++s)
++                    Add(brush.sides[s].sflags, brush.sides[s].cflags);
++            }
++        }
++
++        [[nodiscard]] uint32_t Index(const int surfaceFlags, const int contentFlags) const
++        {
++            return m_index.at(Key(surfaceFlags, contentFlags));
++        }
++
++        void Write(std::ostream& stream) const
++        {
++            world_converter::interchange::Write(stream, static_cast<uint32_t>(m_clip.numMaterials + m_appended.size()));
++            for (uint32_t i = 0; i < m_clip.numMaterials; ++i)
++            {
++                const auto& material = m_clip.materials[i];
++                const std::string name(material.material, std::find(material.material, material.material + sizeof(material.material), '\0'));
++                WriteString(stream, name.c_str());
++                world_converter::interchange::Write(stream, material.surfaceFlags);
++                world_converter::interchange::Write(stream, material.contentFlags);
++            }
++            for (const auto& [surfaceFlags, contentFlags] : m_appended)
++            {
++                WriteString(stream, "");
++                world_converter::interchange::Write(stream, surfaceFlags);
++                world_converter::interchange::Write(stream, contentFlags);
++            }
++        }
++
++    private:
++        using FlagKey = std::pair<int, int>;
++
++        static FlagKey Key(const int surfaceFlags, const int contentFlags)
++        {
++            return {surfaceFlags, contentFlags};
++        }
++
++        void Add(const int surfaceFlags, const int contentFlags)
++        {
++            const auto key = Key(surfaceFlags, contentFlags);
++            if (m_index.try_emplace(key, static_cast<uint32_t>(m_clip.numMaterials + m_appended.size())).second)
++                m_appended.push_back(key);
++        }
++
++        const clipMap_t& m_clip;
++        std::map<FlagKey, uint32_t> m_index;
++        std::vector<FlagKey> m_appended;
++    };
++
++    void WriteBrushes(std::ostream& stream, const clipMap_t& clip, const BrushSideMaterials& materials)
++    {
++        Write(stream, static_cast<uint32_t>(clip.numBrushes));
++        for (uint16_t i = 0; i < clip.numBrushes; ++i)
++        {
++            const auto& brush = clip.brushes[i];
++            WriteArray(stream, brush.mins, 3);
++            WriteArray(stream, brush.maxs, 3);
++            Write(stream, brush.contents);
++            Write(stream, static_cast<uint32_t>(brush.numsides + 6));
++
++            const auto axial = [&](const int side, const int axis)
++            {
++                return materials.Index(brush.axial_sflags[side][axis], brush.axial_cflags[side][axis]);
++            };
++            WritePlane(stream, -1.0f, 0.0f, 0.0f, -brush.mins[0], axial(0, 0));
++            WritePlane(stream, 1.0f, 0.0f, 0.0f, brush.maxs[0], axial(1, 0));
++            WritePlane(stream, 0.0f, -1.0f, 0.0f, -brush.mins[1], axial(0, 1));
++            WritePlane(stream, 0.0f, 1.0f, 0.0f, brush.maxs[1], axial(1, 1));
++            WritePlane(stream, 0.0f, 0.0f, -1.0f, -brush.mins[2], axial(0, 2));
++            WritePlane(stream, 0.0f, 0.0f, 1.0f, brush.maxs[2], axial(1, 2));
++            for (uint32_t side = 0; side < brush.numsides; ++side)
++            {
++                const auto& source = brush.sides[side];
++                if (!source.plane)
++                    throw std::runtime_error(std::format("BO1 clipmap {} brush {} has a null side plane", AssetName(clip.name), i));
++                const auto& normal = source.plane->normal.v;
++                WritePlane(stream, normal[0], normal[1], normal[2], source.plane->dist, materials.Index(source.sflags, source.cflags));
++            }
++
++            Write(stream, brush.numverts);
++            WriteArray(stream, brush.verts, brush.numverts);
++        }
++    }
++
++    // Brushes reachable from a leaf's brush tree. A negative leafBrushCount
++    // marks a split whose crossing brushes are in the immediately following
++    // shared subtree, before the children (same tree shape as T4).
++    template<typename Visit> void WalkLeafBrushes(const clipMap_t& clip, const cLeaf_s& leaf, Visit&& visit)
++    {
++        std::vector<std::pair<uint32_t, int>> pending;
++        std::set<std::pair<uint32_t, int>> visited;
++        if (leaf.brushContents && leaf.leafBrushNode >= 0)
++            pending.emplace_back(static_cast<uint32_t>(leaf.leafBrushNode), leaf.brushContents);
++        while (!pending.empty())
++        {
++            const auto [index, inherited] = pending.back();
++            pending.pop_back();
++            if (index >= clip.leafbrushNodesCount || !visited.emplace(index, inherited).second)
++                continue;
++            const auto& node = clip.leafbrushNodes[index];
++            const int mask = inherited & node.contents;
++            if (node.leafBrushCount > 0)
++            {
++                for (int b = 0; b < node.leafBrushCount; ++b)
++                    visit(node.data.leaf.brushes[b], mask);
++                continue;
++            }
++            if (node.leafBrushCount < 0)
++                pending.emplace_back(index + 1, mask);
++            for (const auto offset : node.data.children.childOffset)
++                if (offset)
++                    pending.emplace_back(index + offset, mask);
++        }
++    }
++
++    void WriteSubModelBrushes(std::ostream& stream, const clipMap_t& clip)
++    {
++        Write(stream, clip.numSubModels);
++        for (uint32_t i = 0; i < clip.numSubModels; ++i)
++        {
++            const auto& model = clip.cmodels[i];
++            WriteArray(stream, model.mins, 3);
++            WriteArray(stream, model.maxs, 3);
++
++            // cmodel 0 is the world and owns what its BSP leafs reference;
++            // brush models (doors, blockers) belong to entities.
++            std::vector<uint16_t> owned;
++            std::set<uint16_t> seen;
++            const auto own = [&](const uint16_t brush, int)
++            {
++                if (seen.insert(brush).second)
++                    owned.push_back(brush);
++            };
++            if (i == 0)
++                for (uint32_t leaf = 0; leaf < clip.numLeafs; ++leaf)
++                    WalkLeafBrushes(clip, clip.leafs[leaf], own);
++            else
++                WalkLeafBrushes(clip, model.leaf, own);
++            Write(stream, static_cast<uint32_t>(owned.size()));
++            WriteArray(stream, owned.data(), owned.size());
++        }
++    }
++
++    void WriteStaticModels(std::ostream& stream, const clipMap_t& clip)
++    {
++        Write(stream, clip.numStaticModels);
++        for (uint32_t i = 0; i < clip.numStaticModels; ++i)
++        {
++            const auto& sm = clip.staticModelList[i];
++            const auto* model = sm.xmodel;
++            WriteString(stream, model ? model->name : "");
++            WriteArray(stream, sm.origin, 3);
++            WriteArray(stream, sm.invScaledAxis[0], 9);
++            WriteArray(stream, sm.absmin, 3);
++            WriteArray(stream, sm.absmax, 3);
++            Write(stream, model ? model->contents : 0);
++            const auto surfCount = model && model->collSurfs ? static_cast<uint32_t>(model->numCollSurfs) : 0u;
++            Write(stream, surfCount);
++            for (uint32_t s = 0; s < surfCount; ++s)
++            {
++                const auto& surf = model->collSurfs[s];
++                Write(stream, surf.contents);
++                Write(stream, surf.surfFlags);
++                WriteArray(stream, surf.mins, 3);
++                WriteArray(stream, surf.maxs, 3);
++                Write(stream, surf.boneIdx);
++                Write(stream, static_cast<uint32_t>(surf.numCollTris));
++                for (int t = 0; t < surf.numCollTris; ++t)
++                {
++                    WriteArray(stream, surf.collTris[t].plane, 4);
++                    WriteArray(stream, surf.collTris[t].svec, 4);
++                    WriteArray(stream, surf.collTris[t].tvec, 4);
++                }
++            }
++        }
++    }
++
++    // Clip material of every collision triangle, from the leaf aabb nodes
++    // (childCount 0 -> partition -> triangles).
++    void WriteTriangleMaterials(std::ostream& stream, const clipMap_t& clip)
++    {
++        std::vector<uint16_t> triMaterial(static_cast<size_t>(clip.triCount), 0xFFFF);
++        for (int a = 0; a < clip.aabbTreeCount; ++a)
++        {
++            const auto& tree = clip.aabbTrees[a];
++            if (tree.childCount != 0 || tree.u.partitionIndex < 0 || tree.u.partitionIndex >= clip.partitionCount)
++                continue;
++            const auto& partition = clip.partitions[tree.u.partitionIndex];
++            for (int t = 0; t < static_cast<unsigned char>(partition.triCount); ++t)
++            {
++                const auto tri = static_cast<size_t>(partition.firstTri + t);
++                if (tri < triMaterial.size())
++                    triMaterial[tri] = tree.materialIndex;
++            }
++        }
++        Write(stream, static_cast<uint32_t>(triMaterial.size()));
++        WriteArray(stream, triMaterial.data(), triMaterial.size());
++    }
++
++    void WriteWalkableEdges(std::ostream& stream, const clipMap_t& clip)
++    {
++        const auto edgeBytes = static_cast<uint32_t>((3 * clip.triCount + 31) / 32 * 4);
++        Write(stream, edgeBytes);
++        if (edgeBytes && clip.triEdgeIsWalkable)
++            WriteArray(stream, clip.triEdgeIsWalkable, edgeBytes);
++        else
++            for (uint32_t i = 0; i < edgeBytes; ++i)
++                Write(stream, uint8_t{0xFF});
++    }
++
++    void WriteLeafTerrain(std::ostream& stream, const cLeaf_s& leaf)
++    {
++        Write(stream, static_cast<uint32_t>(leaf.firstCollAabbIndex));
++        Write(stream, static_cast<uint32_t>(leaf.collAabbCount));
++        Write(stream, leaf.terrainContents);
++    }
++
++    void WriteTerrainTree(std::ostream& stream, const clipMap_t& clip)
++    {
++        Write(stream, static_cast<uint32_t>(clip.aabbTreeCount));
++        for (int a = 0; a < clip.aabbTreeCount; ++a)
++        {
++            const auto& tree = clip.aabbTrees[a];
++            Write(stream, tree.materialIndex);
++            Write(stream, tree.childCount);
++            Write(stream, tree.u.firstChildIndex);
++        }
++        Write(stream, clip.numLeafs);
++        for (uint32_t l = 0; l < clip.numLeafs; ++l)
++            WriteLeafTerrain(stream, clip.leafs[l]);
++        Write(stream, static_cast<uint32_t>(clip.partitionCount));
++        for (int p = 0; p < clip.partitionCount; ++p)
++        {
++            Write(stream, static_cast<uint32_t>(clip.partitions[p].firstTri));
++            Write(stream, static_cast<uint32_t>(static_cast<uint8_t>(clip.partitions[p].triCount)));
++        }
++    }
++
++    // Effective brush masks reached through all authored leaf trees.
++    void WriteBrushReach(std::ostream& stream, const clipMap_t& clip)
++    {
++        std::vector<int> reach(clip.numBrushes, 0);
++        const auto mark = [&](const uint16_t brush, const int mask)
++        {
++            if (brush < clip.numBrushes)
++                reach[brush] |= mask & clip.brushes[brush].contents;
++        };
++        for (uint32_t i = 0; i < clip.numLeafs; ++i)
++            WalkLeafBrushes(clip, clip.leafs[i], mark);
++        for (uint32_t i = 1; i < clip.numSubModels; ++i)
++            WalkLeafBrushes(clip, clip.cmodels[i].leaf, mark);
++        Write(stream, static_cast<uint32_t>(clip.numBrushes));
++        WriteArray(stream, reach.data(), reach.size());
++    }
++
++    json Constraints(const AssetDumpingContext& context, const clipMap_t& clip)
++    {
++        json entries = json::array();
++        for (int i = 0; i < clip.num_constraints; ++i)
++        {
++            const auto& c = clip.constraints[i];
++            entries.push_back({{"targetname", ZoneString(context, c.targetname)}, {"type", static_cast<int>(c.type)},
++                               {"attach_point_type1", static_cast<int>(c.attach_point_type1)}, {"target_index1", c.target_index1},
++                               {"target_ent1", ZoneString(context, c.target_ent1)}, {"target_bone1", AssetName(c.target_bone1)},
++                               {"attach_point_type2", static_cast<int>(c.attach_point_type2)}, {"target_index2", c.target_index2},
++                               {"target_ent2", ZoneString(context, c.target_ent2)}, {"target_bone2", AssetName(c.target_bone2)},
++                               {"offset", Floats(c.offset.v, 3)}, {"pos", Floats(c.pos.v, 3)}, {"pos2", Floats(c.pos2.v, 3)},
++                               {"dir", Floats(c.dir.v, 3)}, {"flags", c.flags}, {"timeout", c.timeout}, {"min_health", c.min_health},
++                               {"max_health", c.max_health}, {"distance", c.distance}, {"damp", c.damp}, {"power", c.power},
++                               {"scale", Floats(c.scale.v, 3)}, {"spin_scale", c.spin_scale}, {"minAngle", c.minAngle}, {"maxAngle", c.maxAngle},
++                               {"material", c.material ? AssetName(c.material->info.name) : ""}, {"constraintHandle", c.constraintHandle},
++                               {"rope_index", c.rope_index}, {"centity_num", {c.centity_num[0], c.centity_num[1], c.centity_num[2], c.centity_num[3]}}});
++        }
++        return {{"version", 1}, {"_game", "T5"}, {"constraints", entries}};
++    }
++
++    json PhysPresetJson(const PhysPreset* preset)
++    {
++        if (!preset)
++            return nullptr;
++        const auto& p = *preset;
++        return {{"name", AssetName(p.name)}, {"flags", p.flags}, {"mass", p.mass}, {"bounce", p.bounce}, {"friction", p.friction},
++                {"bulletForceScale", p.bulletForceScale}, {"explosiveForceScale", p.explosiveForceScale},
++                {"sndAliasPrefix", AssetName(p.sndAliasPrefix)}, {"piecesSpreadFraction", p.piecesSpreadFraction},
++                {"piecesUpwardVelocity", p.piecesUpwardVelocity}, {"canFloat", p.canFloat}, {"gravityScale", p.gravityScale},
++                {"centerOfMassOffset", Floats(p.centerOfMassOffset.v, 3)}, {"buoyancyBoxMin", Floats(p.buoyancyBoxMin.v, 3)},
++                {"buoyancyBoxMax", Floats(p.buoyancyBoxMax.v, 3)}};
++    }
++
++    json DestroyPieces(const XModelPieces* pieces)
++    {
++        if (!pieces)
++            return nullptr;
++        json parts = json::array();
++        for (int k = 0; k < pieces->numpieces; ++k)
++        {
++            const auto& piece = pieces->pieces[k];
++            parts.push_back({{"model", piece.model ? AssetName(piece.model->name) : ""}, {"offset", Floats(piece.offset, 3)}});
++        }
++        return {{"name", AssetName(pieces->name)}, {"pieces", parts}};
++    }
++
++    // Map dynamic entities per draw list: 0 draws an xmodel, 1 a brush model.
++    json DynEnts(const AssetDumpingContext& context, const clipMap_t& clip)
++    {
++        json lists = json::array();
++        for (int list = 0; list < 2; ++list)
++        {
++            json entries = json::array();
++            const auto* defs = clip.dynEntDefList[list];
++            for (int i = 0; defs && i < clip.dynEntCount[list]; ++i)
++            {
++                const auto& d = defs[i];
++                entries.push_back({{"type", static_cast<int>(d.type)}, {"quat", Floats(d.pose.quat, 4)}, {"origin", Floats(d.pose.origin, 3)},
++                                   {"xModel", d.xModel ? AssetName(d.xModel->name) : ""},
++                                   {"destroyedxModel", d.destroyedxModel ? AssetName(d.destroyedxModel->name) : ""},
++                                   {"brushModel", d.brushModel}, {"physicsBrushModel", d.physicsBrushModel},
++                                   {"destroyFx", d.destroyFx ? AssetName(d.destroyFx->name) : ""}, {"destroySound", d.destroySound},
++                                   {"destroyPieces", DestroyPieces(d.destroyPieces)}, {"physPreset", PhysPresetJson(d.physPreset)},
++                                   {"physConstraints", {d.physConstraints[0], d.physConstraints[1], d.physConstraints[2], d.physConstraints[3]}},
++                                   {"health", d.health}, {"flags", d.flags}, {"contents", d.contents},
++                                   {"targetname", ZoneString(context, d.targetname)}, {"target", ZoneString(context, d.target)}});
++            }
++            lists.push_back(std::move(entries));
++        }
++        return {{"version", 1},
++                {"_game", "T5"},
++                {"originalDynEntCount", clip.originalDynEntCount},
++                {"dynEntCount", {clip.dynEntCount[0], clip.dynEntCount[1], clip.dynEntCount[2], clip.dynEntCount[3]}},
++                {"lists", lists}};
++    }
++
++    void DumpClipMap(AssetDumpingContext& context, const std::string& assetName, const clipMap_t& clip)
++    {
++        if (const auto file = context.OpenAssetFile(OutputName(assetName, ".constraints.json")))
++            *file << Constraints(context, clip).dump(2);
++        if (const auto file = context.OpenAssetFile(OutputName(assetName, ".dynents.json")))
++            *file << DynEnts(context, clip).dump(2);
++
++        const auto file = context.OpenAssetFile(OutputName(assetName, ".clip.bin"));
++        if (!file)
++            return;
++        auto& stream = *file;
++        WriteArray(stream, WORLD_MAGIC.data(), WORLD_MAGIC.size());
++        Write(stream, CLIP_MAP_VERSION);
++        WriteString(stream, clip.name);
++        const BrushSideMaterials materials(clip);
++        materials.Write(stream);
++
++        Write(stream, clip.vertCount);
++        WriteArray(stream, clip.verts, clip.vertCount);
++        Write(stream, static_cast<uint32_t>(clip.triCount));
++        WriteArray(stream, clip.triIndices, static_cast<size_t>(clip.triCount) * 3);
++
++        WriteBrushes(stream, clip, materials);
++        WriteSubModelBrushes(stream, clip);
++        WriteStaticModels(stream, clip);
++        WriteTriangleMaterials(stream, clip);
++        WriteWalkableEdges(stream, clip);
++        WriteTerrainTree(stream, clip);
++        WriteBrushReach(stream, clip);
++
++        // Terrain in a moving cmodel is not owned by the world's BSP leafs.
++        Write(stream, clip.numSubModels);
++        for (uint32_t i = 0; i < clip.numSubModels; ++i)
++            WriteLeafTerrain(stream, clip.cmodels[i].leaf);
++    }
++
++    void WriteVertices(std::ostream& stream, const GfxWorldDraw& draw)
++    {
++        for (uint32_t i = 0; i < draw.vertexCount; ++i)
++        {
++            const auto& vertex = draw.vd.vertices[i];
++            WriteArray(stream, vertex.xyz, 3);
++            Write(stream, vertex.color.packed);
++            WriteArray(stream, vertex.texCoord, 2);
++            WriteArray(stream, vertex.lmapCoord, 2);
++            Write(stream, vertex.normal.packed);
++            Write(stream, vertex.tangent.packed);
++            Write(stream, vertex.binormalSign);
++        }
++        WriteArray(stream, draw.indices, static_cast<size_t>(draw.indexCount));
++    }
++
++    void WriteSurfaces(std::ostream& stream, const GfxWorld& world)
++    {
++        for (int i = 0; i < world.surfaceCount; ++i)
++        {
++            const auto& surface = world.dpvs.surfaces[i];
++            Write(stream, surface.tris.firstVertex);
++            Write(stream, surface.tris.vertexCount);
++            Write(stream, surface.tris.triCount);
++            Write(stream, surface.tris.baseIndex);
++            WriteString(stream, surface.material ? surface.material->info.name : "");
++            Write(stream, surface.lightmapIndex);
++            Write(stream, surface.reflectionProbeIndex);
++            Write(stream, surface.primaryLightIndex);
++            Write(stream, surface.flags);
++            WriteArray(stream, surface.bounds[0], 3);
++            WriteArray(stream, surface.bounds[1], 3);
++        }
++    }
++
++    void WriteStaticModelDraws(std::ostream& stream, const GfxWorld& world)
++    {
++        for (uint32_t i = 0; i < world.dpvs.smodelCount; ++i)
++        {
++            const auto& model = world.dpvs.smodelDrawInsts[i];
++            WriteString(stream, model.model ? model.model->name : "");
++            WriteArray(stream, model.placement.origin, 3);
++            WriteArray(stream, model.placement.axis[0], 9);
++            Write(stream, model.placement.scale);
++            Write(stream, model.flags);
++            Write(stream, model.cullDist);
++            Write(stream, static_cast<uint32_t>(Byte(model.primaryLightIndex)));
++        }
++    }
++
++    void WriteBrushModelsAndLayers(std::ostream& stream, const GfxWorld& world)
++    {
++        // Render ownership, independent of collision submodel bounds: the
++        // same surface buffer holds world and moving brush geometry.
++        Write(stream, static_cast<uint32_t>(world.modelCount));
++        for (int i = 0; i < world.modelCount; ++i)
++        {
++            Write(stream, world.models[i].startSurfIndex);
++            Write(stream, world.models[i].surfaceCount);
++        }
++
++        // The extra vertex stream used by layered materials.
++        Write(stream, world.draw.vertexLayerDataSize);
++        WriteArray(stream, world.draw.vld.data, world.draw.vertexLayerDataSize);
++        for (int i = 0; i < world.surfaceCount; ++i)
++        {
++            const auto& surface = world.dpvs.surfaces[i];
++            Write(stream, surface.tris.vertexLayerData);
++            const auto* set = surface.material ? surface.material->techniqueSet : nullptr;
++            Write(stream, set ? static_cast<uint8_t>(set->worldVertFormat) : uint8_t{0xFF});
++        }
++    }
++
++    void WriteShadowCastersAndRegions(std::ostream& stream, const GfxWorld& world)
++    {
++        Write(stream, world.primaryLightCount);
++        for (unsigned light = 0; light < world.primaryLightCount; ++light)
++        {
++            const auto* geom = world.shadowGeom ? &world.shadowGeom[light] : nullptr;
++            Write(stream, geom ? geom->surfaceCount : uint16_t{0});
++            Write(stream, geom ? geom->smodelCount : uint16_t{0});
++            if (geom)
++            {
++                WriteArray(stream, geom->sortedSurfIndex, geom->surfaceCount);
++                WriteArray(stream, geom->smodelIndex, geom->smodelCount);
++            }
++            const auto* region = world.lightRegion ? &world.lightRegion[light] : nullptr;
++            Write(stream, region ? region->hullCount : 0u);
++            if (!region)
++                continue;
++            for (unsigned h = 0; h < region->hullCount; ++h)
++            {
++                const auto& hull = region->hulls[h];
++                WriteArray(stream, hull.kdopMidPoint, 9);
++                WriteArray(stream, hull.kdopHalfSize, 9);
++                Write(stream, hull.axisCount);
++                for (unsigned a = 0; a < hull.axisCount; ++a)
++                {
++                    WriteArray(stream, hull.axis[a].dir, 3);
++                    Write(stream, hull.axis[a].midPoint);
++                    Write(stream, hull.axis[a].halfSize);
++                }
++            }
++        }
++    }
++
++    // Compiled lighting kept as ORIGINAL source data in BO1's own terms: T5's
++    // sun is a GfxWorldSunColor, not T4's ambientScale/sunLight/diffuse
++    // fields, so this file is tagged T5 for readers to handle explicitly.
++    json Lighting(const GfxWorld& world)
++    {
++        const auto& sun = world.sunParse;
++        const auto& settings = sun.sunSettings[0];
++        json lightmaps = json::array();
++        for (int i = 0; i < world.draw.lightmapCount; ++i)
++        {
++            const auto& lm = world.draw.lightmaps[i];
++            const auto name = [](const GfxImage* image) { return image && image->name ? std::string(image->name) : std::string(); };
++            lightmaps.push_back({{"index", i}, {"primary", name(lm.primary)}, {"secondary", name(lm.secondary)}, {"secondaryB", name(lm.secondaryB)}});
++        }
++        return {{"_type", "waw2bo2_lighting"},
++                {"_game", "T5"},
++                {"_version", 1},
++                {"primaryLightCount", world.primaryLightCount},
++                {"sunPrimaryLightIndex", world.sunPrimaryLightIndex},
++                {"sunColorFromBsp", Floats(world.sunColorFromBsp, 3)},
++                {"sun",
++                 {{"name", std::string(sun.name, std::find(sun.name, sun.name + sizeof(sun.name), '\0'))},
++                  {"treeScatterIntensity", sun.treeScatterIntensity},
++                  {"treeScatterAmount", sun.treeScatterAmount},
++                  {"control", settings.control},
++                  {"angles", Floats(settings.angles, 3)},
++                  {"ambientColor", Floats(settings.ambientColor, 4)},
++                  {"sunDiffuseColor", Floats(settings.sunDiffuseColor, 4)},
++                  {"sunSpecularColor", Floats(settings.sunSpecularColor, 4)},
++                  {"skyColor", Floats(settings.skyColor, 4)},
++                  {"groundColor", Floats(settings.groundColor, 4)},
++                  {"exposure", settings.exposure},
++                  {"sunShadowSampleSizeNear", settings.sunShadowSampleSizeNear},
++                  {"skyboxHDRScale", settings.skyboxHDRScale}}},
++                {"lightmaps", lightmaps}};
++    }
++
++    json ReflectionProbes(const GfxWorld& world)
++    {
++        json probes = json::array();
++        for (unsigned i = 0; i < world.draw.reflectionProbeCount; ++i)
++        {
++            const auto& probe = world.draw.reflectionProbes[i];
++            const auto* image = probe.reflectionImage;
++            probes.push_back({{"origin", Floats(probe.origin, 3)}, {"image", image && image->name ? image->name : ""}});
++        }
++        json cells = json::array();
++        for (int i = 0; world.cells && i < world.dpvsPlanes.cellCount; ++i)
++        {
++            const auto& cell = world.cells[i];
++            json list = json::array();
++            for (int k = 0; k < Byte(cell.reflectionProbeCount); ++k)
++                list.push_back(Byte(cell.reflectionProbes[k]));
++            cells.push_back({{"mins", Floats(cell.mins, 3)}, {"maxs", Floats(cell.maxs, 3)}, {"probes", list}});
++        }
++        json smodelProbes = json::array();
++        for (unsigned i = 0; i < world.dpvs.smodelCount; ++i)
++            smodelProbes.push_back(Byte(world.dpvs.smodelDrawInsts[i].reflectionProbeIndex));
++        return {{"_type", "waw2bo2_reflection_probes"}, {"_game", "T5"}, {"_version", 1},
++                {"probes", probes}, {"cells", cells}, {"smodelProbes", smodelProbes}};
++    }
++
++    json Portals(const GfxWorld& world, const GfxCell& cell)
++    {
++        json portals = json::array();
++        for (int p = 0; p < cell.portalCount; ++p)
++        {
++            const auto& portal = cell.portals[p];
++            json vertices = json::array();
++            for (int v = 0; v < Byte(portal.vertexCount); ++v)
++                vertices.push_back({portal.vertices[v].x, portal.vertices[v].y, portal.vertices[v].z});
++            const auto& side = portal.plane.side;
++            portals.push_back({{"cell", static_cast<int>(portal.cell - world.cells)},
++                               {"plane", Floats(portal.plane.coeffs, 4)},
++                               {"side", {static_cast<int>(side[0]), static_cast<int>(side[1]), static_cast<int>(side[2])}},
++                               {"hullAxis", {Floats(portal.hullAxis[0], 3), Floats(portal.hullAxis[1], 3)}},
++                               {"vertices", vertices}});
++        }
++        return portals;
++    }
++
++    // Cells, portals and the point-to-cell tree: what the map hides behind its
++    // walls. Each cell's root AABB node covers its surfaces; a static model
++    // may sit in several cells.
++    json Visibility(const GfxWorld& world)
++    {
++        json planes = json::array();
++        for (int i = 0; i < world.planeCount; ++i)
++        {
++            const auto& plane = world.dpvsPlanes.planes[i];
++            planes.push_back({plane.normal.x, plane.normal.y, plane.normal.z, plane.dist, static_cast<int>(plane.type), static_cast<int>(plane.signbits)});
++        }
++        json nodes = json::array();
++        for (int i = 0; i < world.nodeCount; ++i)
++            nodes.push_back(world.dpvsPlanes.nodes[i]);
++        json cells = json::array();
++        for (int i = 0; world.cells && i < world.dpvsPlanes.cellCount; ++i)
++        {
++            const auto& cell = world.cells[i];
++            json surfaces = json::array();
++            std::set<uint16_t> smodels;
++            if (cell.aabbTreeCount > 0)
++            {
++                const auto& root = cell.aabbTree[0];
++                for (int s = 0; s < root.surfaceCount; ++s)
++                    surfaces.push_back(world.dpvs.sortedSurfIndex[root.startSurfIndex + s]);
++                for (int t = 0; t < cell.aabbTreeCount; ++t)
++                    for (int s = 0; s < cell.aabbTree[t].smodelIndexCount; ++s)
++                        smodels.insert(cell.aabbTree[t].smodelIndexes[s]);
++            }
++            cells.push_back({{"mins", Floats(cell.mins, 3)}, {"maxs", Floats(cell.maxs, 3)}, {"portals", Portals(world, cell)},
++                             {"surfaces", surfaces}, {"smodels", smodels}});
++        }
++        return {{"_type", "waw2bo2_visibility"}, {"_game", "T5"}, {"_version", 1}, {"cellCount", world.dpvsPlanes.cellCount},
++                {"planes", planes}, {"nodes", nodes}, {"cells", cells}};
++    }
++
++    void WriteLightGrid(std::ostream& stream, const GfxWorld& world)
++    {
++        const auto& grid = world.lightGrid;
++        if (grid.rowAxis > 2 || grid.colAxis > 2 || grid.maxs[grid.rowAxis] < grid.mins[grid.rowAxis])
++            throw std::runtime_error(std::format("BO1 world {} has invalid light-grid axes or bounds", AssetName(world.name)));
++        static_assert(sizeof(GfxLightGridEntry) == 4 && sizeof(GfxCompressedLightGridColors) == 168);
++        WriteArray(stream, LIGHT_GRID_MAGIC.data(), LIGHT_GRID_MAGIC.size());
++        Write(stream, T5_LIGHT_GRID_VERSION);
++        Write(stream, static_cast<uint32_t>(grid.hasLightRegions));
++        Write(stream, grid.sunPrimaryLightIndex);
++        WriteArray(stream, grid.mins, 3);
++        WriteArray(stream, grid.maxs, 3);
++        Write(stream, grid.rowAxis);
++        Write(stream, grid.colAxis);
++        const uint32_t rows = grid.rowDataStart ? grid.maxs[grid.rowAxis] - grid.mins[grid.rowAxis] + 1u : 0u;
++        Write(stream, rows);
++        Write(stream, grid.rawRowDataSize);
++        Write(stream, grid.entryCount);
++        Write(stream, grid.colorCount);
++        WriteArray(stream, grid.rowDataStart, rows);
++        WriteArray(stream, grid.rawRowData, grid.rawRowDataSize);
++        WriteArray(stream, grid.entries, grid.entryCount);
++        WriteArray(stream, grid.colors, grid.colorCount);
++    }
++
++    template<typename Writer> void WriteJsonFile(AssetDumpingContext& context, const std::string& path, Writer&& writer)
++    {
++        if (const auto file = context.OpenAssetFile(path))
++            *file << std::setw(2) << writer() << '\n';
++    }
++} // namespace
++
++namespace world_converter
++{
++    void LightDefDumperT5::DumpAsset(AssetDumpingContext& context, const XAssetInfo<GfxLightDef>& asset)
++    {
++        const auto* def = asset.Asset();
++        WriteJsonFile(context,
++                      std::format("lightdef/{}.json", asset.m_name),
++                      [def]
++                      {
++                          return json{{"_game", "T5"},
++                                      {"_version", 1},
++                                      {"name", AssetName(def->name)},
++                                      {"attenuation", def->attenuation.image ? AssetName(def->attenuation.image->name) : ""},
++                                      {"samplerState", Byte(def->attenuation.samplerState)},
++                                      {"lmapLookupStart", def->lmapLookupStart}};
++                      });
++    }
++
++    void ComWorldDumperT5::DumpAsset(AssetDumpingContext& context, const XAssetInfo<ComWorld>& asset)
++    {
++        const auto* world = asset.Asset();
++        WriteJsonFile(context,
++                      OutputName(asset.m_name, ".primarylights.json"),
++                      [world]
++                      {
++                          json lights = json::array();
++                          for (unsigned int i = 0; i < world->primaryLightCount; ++i)
++                          {
++                              const auto& l = world->primaryLights[i];
++                              lights.push_back({{"index", i},
++                                                {"defName", AssetName(l.defName)},
++                                                {"type", Byte(l.type)},
++                                                {"canUseShadowMap", Byte(l.canUseShadowMap)},
++                                                {"exponent", Byte(l.exponent)},
++                                                {"priority", Byte(l.priority)},
++                                                {"cullDist", l.cullDist},
++                                                {"color", Floats(l.color, 3)},
++                                                {"dir", Floats(l.dir, 3)},
++                                                {"origin", Floats(l.origin, 3)},
++                                                {"radius", l.radius},
++                                                {"cosHalfFovOuter", l.cosHalfFovOuter},
++                                                {"cosHalfFovInner", l.cosHalfFovInner},
++                                                {"cosHalfFovExpanded", l.cosHalfFovExpanded},
++                                                {"rotationLimit", l.rotationLimit},
++                                                {"translationLimit", l.translationLimit},
++                                                {"mipDistance", l.mipDistance},
++                                                {"diffuseColor", Floats(l.diffuseColor, 4)},
++                                                {"specularColor", Floats(l.specularColor, 4)},
++                                                {"attenuation", Floats(l.attenuation, 4)},
++                                                {"falloff", Floats(l.falloff, 4)},
++                                                {"angle", Floats(l.angle, 4)},
++                                                {"aAbB", Floats(l.aAbB, 4)},
++                                                {"cookieControl0", Floats(l.cookieControl0, 4)},
++                                                {"cookieControl1", Floats(l.cookieControl1, 4)},
++                                                {"cookieControl2", Floats(l.cookieControl2, 4)}});
++                          }
++                          return json{{"_type", "waw2bo2_primary_lights"}, {"_game", "T5"}, {"_version", 1}, {"lights", lights}};
++                      });
++    }
++
++    void GfxWorldDumperT5::DumpAsset(AssetDumpingContext& context, const XAssetInfo<GfxWorld>& asset)
++    {
++        const auto& world = *asset.Asset();
++        const auto file = context.OpenAssetFile(OutputName(asset.m_name, ".gfx.bin"));
++        if (!file)
++            return;
++
++        auto& stream = *file;
++        WriteArray(stream, WORLD_MAGIC.data(), WORLD_MAGIC.size());
++        Write(stream, GFX_WORLD_VERSION);
++        Write(stream, world.draw.vertexCount);
++        Write(stream, static_cast<uint32_t>(world.draw.indexCount));
++        Write(stream, static_cast<uint32_t>(world.surfaceCount));
++        Write(stream, world.dpvs.smodelCount);
++        WriteString(stream, world.name);
++        WriteString(stream, world.baseName);
++        WriteString(stream, world.skyBoxModel);
++        WriteVertices(stream, world.draw);
++        WriteSurfaces(stream, world);
++        WriteStaticModelDraws(stream, world);
++
++        WriteJsonFile(context, OutputName(asset.m_name, ".lighting.json"), [&world] { return Lighting(world); });
++        WriteJsonFile(context, OutputName(asset.m_name, ".reflectionprobes.json"), [&world] { return ReflectionProbes(world); });
++        if (const auto visibility = context.OpenAssetFile(OutputName(asset.m_name, ".visibility.json")))
++            *visibility << Visibility(world) << '\n';
++
++        WriteBrushModelsAndLayers(stream, world);
++        WriteShadowCastersAndRegions(stream, world);
++
++        if (const auto grid = context.OpenAssetFile(OutputName(asset.m_name, ".lightgrid.bin")))
++            WriteLightGrid(*grid, world);
++    }
++
++    void ClipMapDumperT5::DumpAsset(AssetDumpingContext& context, const XAssetInfo<clipMap_t>& asset)
++    {
++        DumpClipMap(context, asset.m_name, *asset.Asset());
++    }
++
++    void ClipMapPvsDumperT5::DumpAsset(AssetDumpingContext& context, const XAssetInfo<clipMap_t>& asset)
++    {
++        DumpClipMap(context, asset.m_name, *asset.Asset());
++    }
++
++    void PathDataDumperT5::DumpAsset(AssetDumpingContext& context, const XAssetInfo<GameWorldSp>& asset)
++    {
++        const auto& path = asset.Asset()->path;
++        const auto file = context.OpenAssetFile(OutputName(asset.m_name, ".paths.json"));
++        if (!file)
++            return;
++
++        const auto str = [&context](const unsigned id) { return JsonString(ZoneString(context, id)); };
++        auto& out = *file;
++        out << "{\n  \"version\": 1,\n  \"_game\": \"T5\",\n  \"nodeCount\": " << path.nodeCount << ",\n  \"visBytes\": " << path.visBytes
++            << ",\n  \"nodes\": [\n";
++        for (auto i = 0u; i < path.nodeCount; ++i)
++        {
++            const auto& c = path.nodes[i].constant;
++            out << std::format("    {{\"type\": {}, \"spawnflags\": {}, \"targetname\": {}, \"script_linkname\": {}, \"script_noteworthy\": {}, "
++                               "\"target\": {}, \"animscript\": {}, \"animscriptfunc\": {}, \"origin\": [{:.9g}, {:.9g}, {:.9g}], \"angle\": {:.9g}, "
++                               "\"forward\": [{:.9g}, {:.9g}], \"radius\": {:.9g}, \"minUseDistSq\": {:.9g}, \"overlap\": [{}, {}], \"links\": [",
++                               static_cast<int>(c.type),
++                               c.spawnflags,
++                               str(c.targetname),
++                               str(c.script_linkName),
++                               str(c.script_noteworthy),
++                               str(c.target),
++                               str(c.animscript),
++                               c.animscriptfunc,
++                               c.vOrigin[0],
++                               c.vOrigin[1],
++                               c.vOrigin[2],
++                               c.fAngle,
++                               c.forward[0],
++                               c.forward[1],
++                               c.fRadius,
++                               c.minUseDistSq,
++                               c.wOverlapNode[0],
++                               c.wOverlapNode[1]);
++            for (auto l = 0u; l < c.totalLinkCount; ++l)
++            {
++                const auto& link = c.Links[l];
++                out << std::format("{}[{}, {:.9g}, {}, {}]", l ? ", " : "", link.nodeNum, link.fDist, Byte(link.disconnectCount), Byte(link.negotiationLink));
++            }
++            out << "]}" << (i + 1 < path.nodeCount ? ",\n" : "\n");
++        }
++        out << "  ],\n  \"pathVis\": \"";
++        for (auto b = 0; path.pathVis && b < path.visBytes; ++b)
++            out << std::format("{:02x}", static_cast<unsigned char>(path.pathVis[b]));
++        out << "\"\n}\n";
++    }
++} // namespace world_converter
+diff --git a/src/ObjWriting/Game/T5/Maps/WorldConverterDumperT5.h b/src/ObjWriting/Game/T5/Maps/WorldConverterDumperT5.h
+new file mode 100644
+index 00000000..e9080ef0
+--- /dev/null
++++ b/src/ObjWriting/Game/T5/Maps/WorldConverterDumperT5.h
+@@ -0,0 +1,48 @@
++#pragma once
++
++#include "Dumping/AbstractAssetDumper.h"
++#include "Game/T5/T5.h"
++
++// BO1 world assets written in the converter's world interchange formats, the
++// same files the T4 dumpers write, so one reader serves both source games.
++namespace world_converter
++{
++    class LightDefDumperT5 final : public AbstractAssetDumper<T5::AssetLightDef>
++    {
++    protected:
++        void DumpAsset(AssetDumpingContext& context, const XAssetInfo<T5::GfxLightDef>& asset) override;
++    };
++
++    class ComWorldDumperT5 final : public AbstractAssetDumper<T5::AssetComWorld>
++    {
++    protected:
++        void DumpAsset(AssetDumpingContext& context, const XAssetInfo<T5::ComWorld>& asset) override;
++    };
++
++    class GfxWorldDumperT5 final : public AbstractAssetDumper<T5::AssetGfxWorld>
++    {
++    protected:
++        void DumpAsset(AssetDumpingContext& context, const XAssetInfo<T5::GfxWorld>& asset) override;
++    };
++
++    // BO1 zones carry the collision asset in the non-PVS clipmap slot (Kino's
++    // zone lists "clipmap"), where WaW custom maps use the PVS slot; both are
++    // dumped so either layout is read.
++    class ClipMapDumperT5 final : public AbstractAssetDumper<T5::AssetClipMap>
++    {
++    protected:
++        void DumpAsset(AssetDumpingContext& context, const XAssetInfo<T5::clipMap_t>& asset) override;
++    };
++
++    class ClipMapPvsDumperT5 final : public AbstractAssetDumper<T5::AssetClipMapPvs>
++    {
++    protected:
++        void DumpAsset(AssetDumpingContext& context, const XAssetInfo<T5::clipMap_t>& asset) override;
++    };
++
++    class PathDataDumperT5 final : public AbstractAssetDumper<T5::AssetGameWorldSp>
++    {
++    protected:
++        void DumpAsset(AssetDumpingContext& context, const XAssetInfo<T5::GameWorldSp>& asset) override;
++    };
++} // namespace world_converter
+diff --git a/src/ObjWriting/Game/T5/ObjWriterT5.cpp b/src/ObjWriting/Game/T5/ObjWriterT5.cpp
+index cd29a7fb..29a9a1a9 100644
+--- a/src/ObjWriting/Game/T5/ObjWriterT5.cpp
++++ b/src/ObjWriting/Game/T5/ObjWriterT5.cpp
+@@ -3,6 +3,7 @@
+ #include "Game/T5/Font/FontDumperT5.h"
+ #include "Game/T5/Image/ImageDumperT5.h"
+ #include "Game/T5/Maps/MapEntsDumperT5.h"
++#include "Game/T5/Maps/WorldConverterDumperT5.h"
+ #include "Game/T5/Material/MaterialJsonDumperT5.h"
+ #include "Game/T5/Techset/TechsetDumperT5.h"
+ #include "Game/T5/XAnim/XAnimDumperT5.h"
+@@ -35,13 +36,15 @@ void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
+     RegisterAssetDumper(std::make_unique<image::DumperT5>());
+     // REGISTER_DUMPER(AssetDumperSndBank, m_sound_bank)
+     // REGISTER_DUMPER(AssetDumperSndPatch, m_sound_patch)
+-    // REGISTER_DUMPER(AssetDumperClipMap, m_clip_map)
+-    // REGISTER_DUMPER(AssetDumperComWorld, m_com_world)
+-    // REGISTER_DUMPER(AssetDumperGameWorldSp, m_game_world_sp)
++    RegisterAssetDumper(std::make_unique<world_converter::ClipMapDumperT5>());
++    RegisterAssetDumper(std::make_unique<world_converter::ClipMapPvsDumperT5>());
++    RegisterAssetDumper(std::make_unique<world_converter::ComWorldDumperT5>());
++    RegisterAssetDumper(std::make_unique<world_converter::PathDataDumperT5>());
+     // REGISTER_DUMPER(AssetDumperGameWorldMp, m_game_world_mp)
+     RegisterAssetDumper(std::make_unique<map_ents::DumperT5>());
+-    // REGISTER_DUMPER(AssetDumperGfxWorld, m_gfx_world)
++    RegisterAssetDumper(std::make_unique<world_converter::GfxWorldDumperT5>());
+     RegisterAssetDumper(std::make_unique<light_def::DumperT5>());
++    RegisterAssetDumper(std::make_unique<world_converter::LightDefDumperT5>());
+     RegisterAssetDumper(std::make_unique<font::JsonDumperT5>());
+     // REGISTER_DUMPER(AssetDumperMenuList, m_menu_list)
+     // REGISTER_DUMPER(AssetDumperMenuDef, m_menu_def)
+diff --git a/src/ObjWriting/Maps/WorldInterchange.h b/src/ObjWriting/Maps/WorldInterchange.h
+new file mode 100644
+index 00000000..289ae850
+--- /dev/null
++++ b/src/ObjWriting/Maps/WorldInterchange.h
+@@ -0,0 +1,75 @@
++#pragma once
++
++// The converter's world interchange files (.gfx.bin, .clip.bin, .lightgrid.bin
++// and their JSON siblings) are written from both T4 and T5 zones. These
++// helpers keep one definition of their primitive encodings.
++
++#include <array>
++#include <cstdint>
++#include <format>
++#include <ostream>
++#include <stdexcept>
++#include <string>
++
++namespace world_converter::interchange
++{
++    constexpr std::array<char, 8> WORLD_MAGIC{'W', '2', 'B', 'S', 'P', '0', '0', '1'};
++    constexpr std::array<char, 8> LIGHT_GRID_MAGIC{'W', '2', 'B', 'L', 'G', 'R', 'D', '1'};
++
++    template<typename T> void Write(std::ostream& stream, const T& value)
++    {
++        stream.write(reinterpret_cast<const char*>(&value), sizeof(value));
++        if (!stream)
++            throw std::runtime_error("Could not write world interchange data");
++    }
++
++    template<typename T> void WriteArray(std::ostream& stream, const T* values, const size_t count)
++    {
++        if (count && !values)
++            throw std::runtime_error("World asset contains a null array");
++        stream.write(reinterpret_cast<const char*>(values), static_cast<std::streamsize>(sizeof(T) * count));
++        if (!stream)
++            throw std::runtime_error("Could not write world interchange array");
++    }
++
++    inline void WriteString(std::ostream& stream, const char* value)
++    {
++        // A leading comma is OAT's internal asset-reference marker. Material
++        // dumpers remove it before writing JSON, so the world interchange
++        // format must use the same canonical asset name.
++        const std::string text = value && value[0] == ',' ? std::string(value + 1) : (value ? value : "");
++        if (text.size() > UINT32_MAX)
++            throw std::runtime_error("World asset name is too long");
++        Write(stream, static_cast<uint32_t>(text.size()));
++        stream.write(text.data(), static_cast<std::streamsize>(text.size()));
++    }
++
++    inline std::string OutputName(const std::string& assetName, const char* suffix)
++    {
++        return std::format("waw2bo2/{}{}", assetName, suffix);
++    }
++
++    inline void WritePlane(std::ostream& stream, const float x, const float y, const float z, const float distance, const uint32_t material)
++    {
++        Write(stream, x);
++        Write(stream, y);
++        Write(stream, z);
++        Write(stream, distance);
++        Write(stream, material);
++    }
++
++    inline std::string JsonString(const std::string& value)
++    {
++        std::string out = "\"";
++        for (const auto ch : value)
++        {
++            if (ch == '"' || ch == '\\')
++                out += '\\';
++            if (static_cast<unsigned char>(ch) < 0x20)
++                out += std::format("\\u{:04x}", static_cast<unsigned char>(ch));
++            else
++                out += ch;
++        }
++        return out + "\"";
++    }
++} // namespace world_converter::interchange
 diff --git a/src/ObjWriting/Material/MaterialJsonDumper.cpp.template b/src/ObjWriting/Material/MaterialJsonDumper.cpp.template
 index 592e20e3..f885853e 100644
 --- a/src/ObjWriting/Material/MaterialJsonDumper.cpp.template
