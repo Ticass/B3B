@@ -15,7 +15,7 @@ namespace w2b::source_game
             "T4", "World at War", "CoDWaW.exe", {"zone/english"}, {"patch", "common", "code_post_gfx"}, "nazi_zombie", "localized_", "sound,loadedsound",
             "fonts/objectiveFont", // weaponinfo in WaW's raw/ui/hud.menu: UI_FONT_OBJECTIVE
             "", // the Mod Tools' AssetViewer decodes WaW's wavelet IWIs
-            VisionFilm::WorldAtWar};
+            VisionFilm::WorldAtWar, ProbeMips::MipZeroOnly};
         return game;
     }
 
@@ -28,7 +28,8 @@ namespace w2b::source_game
             "en_", "soundbank,soundpatch",
             "fonts/extraBigFont", // weaponinfo_zombie in BO1's raw/ui/hud_zombie.menu: UI_FONT_EXTRABIG
             "BlackOps.exe", // its wavelet decoder sub_747BA0 reads the books from .rdata
-            VisionFilm::BlackOps}; // bloom_apply_ldr and postfx_color (sub_730700)
+            VisionFilm::BlackOps, // bloom_apply_ldr and postfx_color (sub_730700)
+            ProbeMips::FullChain};
         return game;
     }
 

@@ -235,7 +235,8 @@ namespace w2b::pipeline
         GeometryStage staged;
         auto& content = staged.content;
 
-        auto probes = world::StageProbes({request.probeSource, project, request.imageRoots, request.compensated}, render);
+        const auto probeMips = request.stock ? request.stock->game.probeMips : source_game::ProbeMips::MipZeroOnly;
+        auto probes = world::StageProbes({request.probeSource, project, request.imageRoots, request.compensated, probeMips}, render);
         auto visibility = world::AssignVisibility(render, request.visibilitySource, probes.value("cells", std::vector<std::vector<int>>{}));
         RemapProbes(render, probes);
         const auto materials = PlanGeometryMaterials(render, roots, stock, warnings);

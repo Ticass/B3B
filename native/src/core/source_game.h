@@ -16,6 +16,13 @@ namespace w2b::source_game
         BlackOps,   // a filmic S-curve, then a colour film in dark, mid and light zones
     };
 
+    // which reflection probe mips reach the GPU; the shaders pick the mip by gloss
+    enum class ProbeMips
+    {
+        MipZeroOnly, // WaW: faces upload largest mip first with PreLoad after each lock (sub_70F790, sub_73B8D0)
+        FullChain,   // BO1: each face uploads smallest mip first, mip 0 last (sub_736370, MIPCUBEMAP in sub_6B6C70)
+    };
+
     struct SourceGame
     {
         std::string_view engine; // OAT's game tag: the unlinker detects it from the zone header
@@ -29,6 +36,7 @@ namespace w2b::source_game
         std::string_view weaponInfoFont; // the font of the stock zombies weaponinfo menu's clip, stock and weapon name texts
         std::string_view waveletBooks; // the install file holding the wavelet image code books; empty when only the Mod Tools have them
         VisionFilm visionFilm;
+        ProbeMips probeMips;
     };
 
     const SourceGame& WorldAtWar();

@@ -40,12 +40,14 @@ namespace w2b::world
         // the probe's real pixels at mip 0 and black below it (texldl lod = 6 - 8 * gloss). Measured
         // in WaW (Kill House): real probes render exactly like all-black probes on gloss < 0.75 surfaces,
         // and AddDirtyRect + PreLoad on the same textures brings the reflections back.
-        textures::IwiHeader StageProbeImage(const path& source, const path& destination)
+        // A source game that uploads the whole chain (BO1) keeps it: its smaller mips are the blurred reflections
+        // its rougher surfaces show.
+        textures::IwiHeader StageProbeImage(const path& source, const path& destination, const source_game::ProbeMips mips)
         {
             // DDS cube data is face-major (every face with its mip chain)
             const auto header = textures::ConvertFile(source, destination, true);
             const std::size_t mip0Start = header.fileSizes[1];
-            if (!mip0Start)
+            if (!mip0Start || mips == source_game::ProbeMips::FullChain)
                 return header;
             std::string bytes;
             if (!files::ReadBytes(destination, bytes) || mip0Start > bytes.size())
@@ -142,7 +144,7 @@ namespace w2b::world
                 data.at("probes").at(index).at("origin") : Json{0.0, 0.0, 0.0}}, {"image", name}});
             if (t6)
             {
-                StageProbeImage(images[index], project / "images" / (name + ".iwi"));
+                StageProbeImage(images[index], project / "images" / (name + ".iwi"), request.mips);
                 report["images"].push_back({{"name", name}, {"source", files::Utf8(images[index])},
                                             {"reflection_probe", names[index]}});
             }
