@@ -68,7 +68,7 @@ namespace w2b::world
         BspReader input(path);
         const auto magic = input.One<std::array<char, 8>>();
         const auto version = input.One<std::uint32_t>();
-        if (std::string_view(magic.data(), magic.size()) != "W2BSP001" || version < 2 || version > 9)
+        if (std::string_view(magic.data(), magic.size()) != "W2BSP001" || version < 2 || version > collisionWorldVersion)
             throw std::runtime_error("invalid W2BSP001 clip-world header");
 
         CollisionWorld world;
@@ -76,7 +76,12 @@ namespace w2b::world
         world.materials = ReadRecords<ClipMaterial>(input, 12, ReadMaterial);
         world.vertices = CountedArray<ClipPoint>(input);
         const std::size_t triangleCount = input.One<std::uint32_t>();
-        world.indices = input.Array<std::uint16_t>(triangleCount * 3);
+        if (version >= 10)
+            world.indices = input.Array<std::uint32_t>(triangleCount * 3);
+        else
+            std::ranges::copy(input.Array<std::uint16_t>(triangleCount * 3), std::back_inserter(world.indices));
+        if (std::ranges::any_of(world.indices, [&](auto index) { return index >= world.vertices.size(); }))
+            throw std::runtime_error("collision triangle references a vertex outside the vertex array");
         world.brushes = ReadRecords<ClipBrush>(input, 36, ReadBrush);
         if (version >= 3)
         {

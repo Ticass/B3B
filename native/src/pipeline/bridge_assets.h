@@ -62,6 +62,7 @@ namespace w2b::pipeline::bridge
         bool lightShadows = true;
         bool layeredVertexData = false;
         std::map<std::string, fs::path> nativeFallbacks;
+        std::map<std::string, std::map<std::string, fs::path>> sourceImages; // material -> T6 sampler -> source DDS
     };
 
     // stage_materials (timed "Convert materials"); returns the technique sets used

@@ -102,8 +102,9 @@ target_link_libraries(w2b_sound PUBLIC w2b_core PRIVATE w2b_audio)
 
 add_library(w2b_textures STATIC src/textures/dds.cpp src/textures/pillow_decode.cpp src/textures/iwi.cpp src/textures/stage.cpp src/textures/block_compress.cpp
     src/textures/lightmap.cpp src/textures/lightmap_stage.cpp src/textures/iwi_file.cpp
-    src/textures/wavelet.cpp src/textures/wavelet_tables.cpp src/textures/iwd_recovery.cpp)
+    src/textures/wavelet.cpp src/textures/wavelet_tables.cpp src/textures/iwd_recovery.cpp src/textures/bc_decode.cpp)
 target_link_libraries(w2b_textures PUBLIC w2b_core)
+target_include_directories(w2b_textures PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../vendor/bcdec)
 
 add_library(w2b_materials STATIC src/materials/techset_name.cpp src/materials/techset_match.cpp src/materials/fxmaterials.cpp
     src/materials/material.cpp src/materials/prepare.cpp src/materials/donor_index.cpp src/materials/waw_material.cpp src/materials/t6_material.cpp)
@@ -159,6 +160,7 @@ add_library(w2b_world STATIC
     src/world/collision_plan.cpp
     src/world/collision_stage.cpp
     src/world/collision_world.cpp
+    src/world/collision_writer.cpp
     src/world/grid_models.cpp
     src/world/grid_stage.cpp
     src/world/inspect.cpp
@@ -249,7 +251,7 @@ target_link_libraries(w2b_strings PUBLIC w2b_core w2b_gsc w2b_weapons w2b_extrac
 add_library(w2b_visions STATIC src/visions/visions.cpp src/visions/bo1_film.cpp)
 target_link_libraries(w2b_visions PUBLIC w2b_core w2b_gsc w2b_extract w2b_shaders w2b_materials)
 
-add_library(w2b_pipeline STATIC src/pipeline/finish.cpp src/pipeline/audit.cpp src/pipeline/knowledge.cpp src/pipeline/driver.cpp
+add_library(w2b_pipeline STATIC src/pipeline/finish.cpp src/pipeline/xmodel_budget.cpp src/pipeline/audit.cpp src/pipeline/knowledge.cpp src/pipeline/driver.cpp
     src/pipeline/modsupport.cpp src/pipeline/hud.cpp src/pipeline/csvtable.cpp src/pipeline/modzone.cpp
     src/pipeline/lobby.cpp src/pipeline/shaderbind.cpp src/pipeline/buildmod.cpp
     src/pipeline/menu_song.cpp src/pipeline/menu_stage.cpp src/pipeline/menu_runtime.cpp
@@ -263,8 +265,13 @@ add_library(w2b_pipeline STATIC src/pipeline/finish.cpp src/pipeline/audit.cpp s
 target_link_libraries(w2b_pipeline PUBLIC w2b_gscport w2b_gsc w2b_extract w2b_launcher w2b_audio w2b_weapons w2b_textures w2b_shaders w2b_shaderruntime w2b_materials w2b_effects w2b_assets w2b_barricades w2b_paths PRIVATE w2b_oat)
 target_compile_definitions(w2b_pipeline PRIVATE W2B_VERSION="${W2B_VERSION}")
 
+# Black Ops III: the loaded map's world, read from the running game
+add_library(w2b_t7 STATIC src/t7/process_memory.cpp src/t7/memory_world.cpp src/t7/memory_clip.cpp src/t7/world_files.cpp src/t7/memory_materials.cpp src/t7/memory_models.cpp src/t7/xpak.cpp src/t7/dump.cpp)
+target_link_libraries(w2b_t7 PUBLIC w2b_core w2b_world w2b_textures PRIVATE "${OAT_LIB_DIR}/lz4.lib")
+target_include_directories(w2b_t7 SYSTEM PRIVATE "${OAT_DIR}/thirdparty/lz4/lib")
+
 add_executable(waw2bo2n src/cli/main.cpp src/cli/dev_tools.cpp src/cli/gsc_tools.cpp src/app.manifest)
-target_link_libraries(waw2bo2n PRIVATE w2b_oat w2b_extract w2b_strings w2b_visions w2b_pipeline w2b_launcher w2b_shaders w2b_audio w2b_sound w2b_gsc w2b_gscport w2b_world w2b_textures
+target_link_libraries(waw2bo2n PRIVATE w2b_t7 w2b_oat w2b_extract w2b_strings w2b_visions w2b_pipeline w2b_launcher w2b_shaders w2b_audio w2b_sound w2b_gsc w2b_gscport w2b_world w2b_textures
     w2b_materials w2b_effects w2b_weapons w2b_assets w2b_physics w2b_mapents w2b_paths w2b_barricades w2b_models)
 if(MSVC)
     target_link_options(waw2bo2n PRIVATE /ENTRY:wmainCRTStartup)

@@ -2,9 +2,11 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace w2b::textures
 {
@@ -27,4 +29,8 @@ namespace w2b::textures
         std::array<unsigned, 7> pixelFormat;
     };
     std::string PackDdsHeader(const DdsHeader& header);
+    // a 2D DXT1, DXT5 or DXN DDS of the mip levels, largest first
+    std::string BlockCompressedDds(unsigned format, unsigned width, unsigned height, const std::vector<std::string>& levels);
+    // an uncompressed A8R8G8B8 DDS of RGBA8 mip levels, largest first
+    std::string RgbaDds(unsigned width, unsigned height, const std::vector<std::vector<std::uint8_t>>& levels);
 }

@@ -772,17 +772,23 @@ namespace w2b::gsc::port
         const long long i = nameIndex + 1;
         if (At(tokens, i).text != "(")
             return std::nullopt;
-        int depth = 0, count = 0;
+        // a stack, not a depth: the tokenizer reads "a[b[i]]" as "[" "[" "]]", where "]]" closes two
+        // subscripts, not a "[[" function-pointer call (_load_common: issubstr( dump[signatures[i]], "nowrite" ))
+        std::vector<std::string> open;
+        int count = 0;
         bool empty = true;
         for (long long j = i; j < Len(tokens); j++)
         {
             const auto& t = At(tokens, j);
+            const auto depth = open.size();
             if (t.kind == Kind::Punct && In(t.text, {"(", "[", "{", "[["}))
-                depth++;
+                open.push_back(t.text);
             else if (t.kind == Kind::Punct && In(t.text, {")", "]", "}", "]]"}))
             {
-                depth--;
-                if (depth == 0)
+                const auto closes = t.text == "]]" && !open.empty() && open.back() == "[" ? 2u : 1u;
+                for (unsigned k = 0; k < closes && !open.empty(); ++k)
+                    open.pop_back();
+                if (open.empty())
                     return empty ? 0 : count + 1;
             }
             else if (depth == 1 && t.text == ",")

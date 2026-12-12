@@ -1,5 +1,6 @@
 #include "world/terrain_ownership.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <stdexcept>
 
@@ -112,5 +113,56 @@ namespace w2b::world
         for (std::uint32_t model = 1; model < world.modelRoots->size(); ++model)
             claims.Add(model, (*world.modelRoots)[model]);
         return claims.TakeOwners();
+    }
+
+    namespace
+    {
+        std::vector<std::uint32_t> RootTriangles(const CollisionWorld& world, const TerrainRoot& root)
+        {
+            std::vector<std::uint32_t> triangles, pending;
+            for (std::uint32_t i = root.count; i > 0; --i)
+                pending.push_back(root.firstNode + i - 1);
+            for (std::size_t visits = 0; !pending.empty() && visits <= world.terrainNodes.size(); ++visits)
+            {
+                const auto index = pending.back();
+                pending.pop_back();
+                if (index >= world.terrainNodes.size())
+                    continue;
+                const auto& node = world.terrainNodes[index];
+                for (std::uint32_t child = 0; child < node.children; ++child)
+                    pending.push_back(static_cast<std::uint32_t>(node.firstChildOrPartition) + child);
+                if (node.children || node.firstChildOrPartition < 0 || static_cast<std::size_t>(node.firstChildOrPartition) >= world.partitions.size())
+                    continue;
+                const auto [first, count] = world.partitions[node.firstChildOrPartition];
+                for (std::uint32_t t = 0; t < count; ++t)
+                    triangles.push_back(first + t);
+            }
+            return triangles;
+        }
+    }
+
+    std::size_t DropSharedTerrainRoots(CollisionWorld& world)
+    {
+        if (!world.modelRoots)
+            return 0;
+        std::vector<std::uint32_t> owners(world.indices.size() / 3);
+        std::size_t dropped = 0;
+        for (std::uint32_t model = 1; model < world.modelRoots->size(); ++model)
+        {
+            auto& root = (*world.modelRoots)[model];
+            if (!root.contents || !root.count)
+                continue;
+            const auto triangles = RootTriangles(world, root);
+            if (std::ranges::any_of(triangles, [&](std::uint32_t t) { return t < owners.size() && owners[t]; }))
+            {
+                root.count = 0;
+                ++dropped;
+                continue;
+            }
+            for (const auto t : triangles)
+                if (t < owners.size())
+                    owners[t] = model;
+        }
+        return dropped;
     }
 }

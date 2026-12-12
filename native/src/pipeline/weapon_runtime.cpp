@@ -16,6 +16,7 @@
 #include "weapons/weapon.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <map>
 #include <set>
@@ -794,10 +795,24 @@ namespace w2b::pipeline
             mapents::MapEntities kept;
             for (auto& ent : mapents::ReadMapEntities(entitiesJson))
             {
+                // the struct targetnames BO2's _zm_weapons::init_spawnable_weapon_upgrade spawns wall buys
+                // from: it precaches the weapon and its target struct's model with no check, so a wall buy
+                // naming a weapon the mod lacks aborts _zm::init
+                static constexpr std::array bo2WallBuys{"bowie_upgrade", "sickle_upgrade", "tazer_upgrade", "buildable_wallbuy", "claymore_purchase"};
+                if (const auto targetname = ent.Get("targetname"); std::ranges::find(bo2WallBuys, targetname) != bo2WallBuys.end())
+                {
+                    const auto* weapon = ent.Find("zombie_weapon_upgrade");
+                    if (weapon && (!weaponTable.count(*weapon) || weaponTable.at(*weapon).empty()))
+                    {
+                        notes.push_back("UNSUPPORTED_WALLBUY " + *weapon + " (" + std::string(targetname) + ") at " + std::string(ent.Get("origin", "None")) +
+                                        ": weapon not carried in mod.ff; wall buy removed");
+                        continue;
+                    }
+                }
                 if (ent.Get("targetname") == "weapon_upgrade")
                 {
                     const auto* weapon = ent.Find("zombie_weapon_upgrade");
-                    if (weapon && weaponTable.count(*weapon) && weaponTable.at(*weapon).empty())
+                    if (weapon && (!weaponTable.count(*weapon) || weaponTable.at(*weapon).empty()))
                     {
                         notes.push_back("UNSUPPORTED_WALLBUY " + *weapon + " at " + std::string(ent.Get("origin", "None")) + ": weapon not carried in mod.ff; trigger removed");
                         continue;

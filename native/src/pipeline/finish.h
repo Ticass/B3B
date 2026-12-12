@@ -33,8 +33,16 @@ namespace w2b::pipeline
                                                                     const fs::path& unlinker);
     std::pair<std::vector<std::string>, std::vector<std::string>> ParseScriptLinkerLog(const std::string& log);
     std::vector<std::string> LinkerCommand(const fs::path& linker, const fs::path& stage, const std::string& project, const fs::path* techsetDump);
-    // cli bridge-link: prints its progress; returns its exit code
-    int BridgeLink(const fs::path& stage, const std::string& project, const fs::path& linker, const fs::path* techsetDump, const fs::path* log);
+    // the zones whose XModels share T6's pool with the map zone (pipeline/xmodel_budget.h)
+    struct XModelPoolZones
+    {
+        fs::path bo2;
+        fs::path modZone; // the built mod.ff
+    };
+
+    // cli bridge-link: prints its progress; returns its exit code. With pool, the map zone is first fitted to T6's XModel pool
+    int BridgeLink(const fs::path& stage, const std::string& project, const fs::path& linker, const fs::path* techsetDump, const fs::path* log,
+                   const XModelPoolZones* pool = nullptr);
 
     fs::path PlutoniumModsDir();
     fs::path Package(const std::string& project, const fs::path& mapOut, const fs::path& modOut, const fs::path* dest = nullptr);

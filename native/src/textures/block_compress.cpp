@@ -70,17 +70,53 @@ namespace w2b::textures
             return distance < 3 ? 2 : distance < 5 ? 3 : distance < 7 ? 4 : 5;
         }
 
-        void AlphaBlock(const Block& pixels, char* output)
+        // one BC4-style block of a channel: DXT5's alpha (3), DXN's red (0) and green (1)
+        void ChannelBlock(const Block& pixels, unsigned channel, char* output)
         {
-            const auto [min, max] = std::ranges::minmax_element(pixels, {}, [](const std::uint8_t* pixel) { return pixel[3]; });
-            const auto low = (*min)[3], high = (*max)[3];
+            const auto [min, max] = std::ranges::minmax_element(pixels, {}, [channel](const std::uint8_t* pixel) { return pixel[channel]; });
+            const auto low = (*min)[channel], high = (*max)[channel];
             output[0] = static_cast<char>(low);
             output[1] = static_cast<char>(high);
             std::uint64_t indices = 0;
             for (unsigned i = 0; i < pixels.size(); ++i)
-                indices |= static_cast<std::uint64_t>(AlphaIndex(pixels[i][3], low, high)) << (i * 3);
+                indices |= static_cast<std::uint64_t>(AlphaIndex(pixels[i][channel], low, high)) << (i * 3);
             WriteIndices(output + 2, indices, 6);
         }
+
+        void EncodeBlock(const Block& block, Format format, char* output)
+        {
+            switch (format)
+            {
+            case Format::dxt1: ColorBlock(block, output); return;
+            case Format::dxt5: ChannelBlock(block, 3, output); ColorBlock(block, output + 8); return;
+            case Format::dxn: ChannelBlock(block, 0, output); ChannelBlock(block, 1, output + 8); return;
+            default: throw TextureError("block encoding supports DXT1, DXT5 and DXN only");
+            }
+        }
+    }
+
+    std::string EncodeBlocks(std::span<const std::uint8_t> rgba, unsigned width, unsigned height, Format format)
+    {
+        if (width == 0 || height == 0 || rgba.size() != static_cast<std::size_t>(width) * height * 4)
+            throw TextureError("block encoding needs a complete RGBA canvas");
+        const unsigned blockBytes = format == Format::dxt1 ? 8 : 16;
+        const auto widthBlocks = (width + 3) / 4;
+        const auto heightBlocks = (height + 3) / 4;
+        std::string payload(static_cast<std::size_t>(widthBlocks) * heightBlocks * blockBytes, '\0');
+        parallel::For(heightBlocks, [&](std::size_t row)
+        {
+            auto* output = payload.data() + row * widthBlocks * blockBytes;
+            for (unsigned col = 0; col < widthBlocks; ++col, output += blockBytes)
+            {
+                // a level narrower than a block repeats its last column and row
+                Block block;
+                for (unsigned y = 0; y < 4; ++y)
+                    for (unsigned x = 0; x < 4; ++x)
+                        block[y * 4 + x] = rgba.data() + (std::min<std::size_t>(4 * row + y, height - 1) * width + std::min(4 * col + x, width - 1)) * 4;
+                EncodeBlock(block, format, output);
+            }
+        }, 4);
+        return payload;
     }
 
     IwiImage EncodeMenuTexture(std::span<const std::uint8_t> rgba, unsigned width, unsigned height, Format format)
@@ -90,28 +126,9 @@ namespace w2b::textures
         if (width == 0 || height == 0 || width % 4 != 0 || height % 4 != 0 ||
             rgba.size() != static_cast<std::size_t>(width) * height * 4)
             throw TextureError("Menu textures require a complete RGBA canvas sized in 4-pixel blocks.");
-        const bool alpha = format == Format::dxt5;
-        const unsigned blockBytes = alpha ? 16 : 8;
-        const auto widthBlocks = width / 4;
-        const auto heightBlocks = height / 4;
-        const auto bytes = static_cast<std::size_t>(widthBlocks) * heightBlocks * blockBytes;
+        const auto bytes = static_cast<std::size_t>(width / 4) * (height / 4) * (format == Format::dxt5 ? 16 : 8);
         if (bytes + 64 >= 16 * 1024 * 1024)
             throw TextureError("Each menu texture must be smaller than 16 MiB.");
-        std::string payload(bytes, '\0');
-        parallel::For(heightBlocks, [&](std::size_t row)
-        {
-            auto* output = payload.data() + row * widthBlocks * blockBytes;
-            for (unsigned col = 0; col < widthBlocks; ++col, output += blockBytes)
-            {
-                Block block;
-                for (unsigned y = 0; y < 4; ++y)
-                    for (unsigned x = 0; x < 4; ++x)
-                        block[y * 4 + x] = rgba.data() + ((4 * row + y) * width + 4 * col + x) * 4;
-                if (alpha)
-                    AlphaBlock(block, output);
-                ColorBlock(block, output + (alpha ? 8 : 0));
-            }
-        }, 4);
-        return BlockCompressedToIwi(width, height, format, payload);
+        return BlockCompressedToIwi(width, height, format, EncodeBlocks(rgba, width, height, format));
     }
 }

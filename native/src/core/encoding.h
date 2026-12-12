@@ -33,4 +33,9 @@ namespace w2b::encoding
 
     // wawtext.read: UTF-8 if valid, else cp1252 with replacement; universal newlines
     std::string WawText(std::string_view bytes);
+
+    // RFC 4648 base64 with padding, as glTF data: URIs carry buffers
+    std::string Base64Encode(std::string_view bytes);
+    // throws DecodeError on a character outside the alphabet or a length that is not a multiple of 4
+    std::string Base64Decode(std::string_view text);
 } // namespace w2b::encoding

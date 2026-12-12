@@ -293,7 +293,16 @@ namespace w2b::pipeline
         port::Sources sources(scriptRoots, iwds, stockScripts, request.stockVariantRoots);
         sources.BindZombieFramework("maps/" + mapName);
         const auto& definition = port::Api()["zombie_runtime"];
-        const auto actorTypes = port::zombieappearance::SourceActorTypes(projectRoot);
+        // a source actor type with no aitype script in any zone (BO3's actor_spawner_* classes
+        // name GDT AI types, not scripts) keeps BO2's zombie actor, reported
+        std::set<std::string> actorTypes;
+        for (const auto& name : port::zombieappearance::SourceActorTypes(projectRoot))
+        {
+            if (sources.Get("aitype\\" + name))
+                actorTypes.insert(name);
+            else
+                warnings.push_back("UNSUPPORTED_ACTOR_TYPE " + name + ": no aitype\\" + name + ".gsc in the map's or stock scripts; its spawners use BO2's zombie actor");
+        }
         std::optional<port::ActorTemplates> actorTemplate;
         if (!actorTypes.empty())
         {

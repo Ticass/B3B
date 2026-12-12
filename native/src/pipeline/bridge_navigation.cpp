@@ -39,6 +39,17 @@ namespace w2b::pipeline
             return text + '}';
         }
 
+        std::size_t DropPathNodes(const fs::path& entitiesFile)
+        {
+            auto entities = mapents::ReadMapEntities(entitiesFile);
+            const auto before = entities.size();
+            std::erase_if(entities, [](const mapents::MapEntity& entity) { return std::string_view(entity.Get("classname")).starts_with("node_"); });
+            const auto dropped = before - entities.size();
+            if (dropped)
+                mapents::WriteMapEntities(entitiesFile, entities);
+            return dropped;
+        }
+
         std::optional<paths::StagedPaths> StagePaths(const fs::path& source, const fs::path& project, const std::optional<fs::path>& bo2,
                                                      const std::vector<fs::path>& roots, std::vector<std::string>& warnings, std::vector<std::string>& errors)
         {
@@ -138,6 +149,10 @@ namespace w2b::pipeline
                 throw StepError("StageError", "map entities: " + std::string(error.what()));
             }
             auto& summary = entities.summary;
+            if (!paths)
+                if (const auto dropped = DropPathNodes(bsp / "entities.json"))
+                    warnings.push_back("PATH_NODES_DROPPED " + std::to_string(dropped) +
+                                       " node entities: with no path dump T6 gets them untyped and crashes reading node.type (_load::setup_traversals)");
             if (bo2)
             {
                 try

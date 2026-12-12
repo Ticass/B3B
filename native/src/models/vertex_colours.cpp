@@ -1,6 +1,6 @@
 #include "models/surface_fixes.h"
 
-#include <tomcrypt.h>
+#include "core/encoding.h"
 
 #include <cstring>
 #include <limits>
@@ -36,27 +36,6 @@ namespace w2b::models
             }
         }
 
-        std::string Decode(std::string_view payload)
-        {
-            auto length = static_cast<unsigned long>(payload.size() / 4 * 3 + 3);
-            std::string output(length, '\0');
-            if (base64_decode(payload.data(), static_cast<unsigned long>(payload.size()),
-                              reinterpret_cast<unsigned char*>(output.data()), &length) != CRYPT_OK)
-                throw std::runtime_error("invalid glTF buffer encoding");
-            output.resize(length);
-            return output;
-        }
-
-        std::string Encode(std::string_view data)
-        {
-            auto length = static_cast<unsigned long>(4 * ((data.size() + 2) / 3) + 1);
-            std::string output(length, '\0');
-            if (base64_encode(reinterpret_cast<const unsigned char*>(data.data()), static_cast<unsigned long>(data.size()),
-                              output.data(), &length) != CRYPT_OK)
-                throw std::runtime_error("failed to encode a staged glTF buffer");
-            output.resize(length);
-            return output;
-        }
 
         std::size_t SetAlpha(std::string& bytes, const Json& gltf, const Json& primitive)
         {
@@ -125,14 +104,14 @@ namespace w2b::models
         const auto split = uri.find(',');
         if (!uri.starts_with("data:") || split == uri.npos)
             return 0;
-        auto bytes = Decode(std::string_view(uri).substr(split + 1));
+        auto bytes = encoding::Base64Decode(std::string_view(uri).substr(split + 1));
         std::size_t changed = 0;
         for (const auto* primitive : targets)
             changed += SetAlpha(bytes, gltf, *primitive);
         if (changed != 0)
         {
             uri.resize(split + 1);
-            buffer["uri"] = uri + Encode(bytes);
+            buffer["uri"] = uri + encoding::Base64Encode(bytes);
         }
         return changed;
     }

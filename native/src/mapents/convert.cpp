@@ -59,15 +59,29 @@ namespace w2b::mapents
                 entity.Set("angles", "0 " + angle + " 0");
         }
 
+        // the one zbarrier asset the converted zone carries (Barrier); any other source zbarrier is dropped
+        constexpr std::string_view windowBarrierClass = "zbarrier_zmcore_BasicWoodBarrier";
+
         MapEntity ZombieMarker(const MapEntity& source, std::string_view target, std::string_view noteworthy)
         {
             return {{"classname", "script_struct"}, {"targetname", std::string(target)}, {"origin", std::string(Field(source, "origin", "0 0 0"))},
                     {"angles", std::string(Field(source, "angles", "0 0 0"))}, {"script_noteworthy", std::string(noteworthy)}};
         }
 
+        // BO3 entity classes t6zm.exe has no spawn name for (absent from its string table), plus
+        // BO3's vehicle nodes (its vehicles are not converted) and reflection probes (T6 bakes probes
+        // into the GfxWorld): SoE's set crashed t6zm at map start
+        bool IsT7EditorOnly(std::string_view type)
+        {
+            static constexpr std::array prefixes{"volume_", "nav_volume", "umbra_volume", "export_volume"};
+            static constexpr std::array names{"scriptbundle_scene", "pbg_box", "build_light", "heli_height_lock", "info_vehicle_node", "reflection_probe"};
+            return std::ranges::any_of(prefixes, [&](std::string_view p) { return type.starts_with(p); }) ||
+                   std::ranges::find(names, type) != names.end();
+        }
+
         MapEntity Barrier(const MapEntity& goal, std::string_view target)
         {
-            MapEntity entity{{"classname", "zbarrier_zmcore_BasicWoodBarrier"}, {"type", "zmcore_BasicWoodBarrier"},
+            MapEntity entity{{"classname", std::string(windowBarrierClass)}, {"type", "zmcore_BasicWoodBarrier"},
                              {"targetname", std::string(target)}, {"origin", std::string(Field(goal, "origin", "0 0 0"))},
                              {"angles", std::string(Field(goal, "angles", "0 0 0"))}, {"zbarriernumboards", "6"}};
             for (int i = 1; i <= 6; ++i)
@@ -133,7 +147,7 @@ namespace w2b::mapents
                         entity.Set("classname", "info_volume");
                     }
                     if (!name.empty())
-                        barriers_[name] |= Field(entity, "classname").starts_with("zbarrier_");
+                        barriers_[name] |= Field(entity, "classname") == windowBarrierClass;
                     if (Field(entity, "classname") == "info_volume")
                         if (const auto target = Field(entity, "target"); !target.empty())
                             volumeTargets_.emplace(target);
@@ -151,10 +165,12 @@ namespace w2b::mapents
                         Increment(dropped_, "exterior_goal without target (a window marker with no window)");
                         return false;
                     }
-                    if (const auto group = barriers_.find(target); group != barriers_.end() && !group->second)
+                    // BO2's _zm_blockers::blocker_init needs a zbarrier among the goal's targets: without
+                    // one, blocker_attack_spots reads an undefined barrier and the init never returns
+                    if (const auto group = barriers_.find(target); group == barriers_.end() || !group->second)
                     {
                         output_.push_back(Barrier(entity, target));
-                        Increment(renamed_, "WaW brush barricades -> T6 zbarriers");
+                        Increment(renamed_, "source window barricades -> T6 zbarriers");
                     }
                 }
                 if (targetname == "player_respawn_point" && Field(entity, "script_noteworthy").empty() && Field(entity, "script_string").empty())
@@ -255,6 +271,33 @@ namespace w2b::mapents
                 }
                 if (type.starts_with("actor_") && !ConvertActor(entity, type, name))
                     return;
+                // T6 aborts the map load on a zbarrier asset its zones lack (t6zm "Could not load
+                // zbarrier"); the converter supplies only its window barrier (Barrier, pipeline/lighting_tail.cpp),
+                // built from the source's exterior goals, so a source's own zbarriers (BO3's) are not kept
+                if (IsT7EditorOnly(type))
+                {
+                    Increment(dropped_, type + " (BO3 editor/engine class with no T6 entity)");
+                    return;
+                }
+                if (type == "fx")
+                {
+                    // BO3 places map effects as "fx" entities; T6 spawns each as a game entity
+                    // (t6zm: 903 of SoE's filled the 1024-entity limit, "G_Spawn: no free entities")
+                    // while its own map effects are client-side createfx, not ported yet
+                    Increment(dropped_, "fx entity " + std::string(Field(entity, "fxid", Field(entity, "script_fxid"))) + " (placed effects are not converted)");
+                    return;
+                }
+                if (type == "script_vehicle")
+                {
+                    // the converter stages no vehicle assets, and T6 aborts on a vehicletype it cannot load
+                    Increment(dropped_, "script_vehicle " + std::string(Field(entity, "vehicletype")) + " (vehicles are not converted)");
+                    return;
+                }
+                if (type.starts_with("zbarrier_") && type != windowBarrierClass)
+                {
+                    Increment(dropped_, type + " (source zbarrier with no T6 asset)");
+                    return;
+                }
                 if (type == "script_struct")
                     AppendZoneMarker(entity, name);
                 intermission_ |= type == "mp_global_intermission";

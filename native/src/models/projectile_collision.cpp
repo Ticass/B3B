@@ -2,13 +2,12 @@
 #include "projectile_collision.h"
 
 #include "core/asset_paths.h"
+#include "core/encoding.h"
 #include "core/files.h"
 #include "core/hash.h"
 #include "materials/techsets.h"
 #include "world/collision_world.h"
 #include "world/render_world.h"
-
-#include <tomcrypt.h>
 
 #include <algorithm>
 #include <array>
@@ -144,26 +143,6 @@ namespace w2b::models
             return Json::parse(files::ReadText(p));
         }
 
-        std::string Base64Decode(std::string_view text)
-        {
-            unsigned long size = static_cast<unsigned long>(text.size() / 4 * 3 + 3);
-            std::string out(size, '\0');
-            if (base64_decode(text.data(), static_cast<unsigned long>(text.size()), reinterpret_cast<unsigned char*>(out.data()), &size) != CRYPT_OK)
-                throw Error("Incorrect padding");
-            out.resize(size);
-            return out;
-        }
-
-        std::string Base64Encode(const std::string& data)
-        {
-            unsigned long size = static_cast<unsigned long>(4 * ((data.size() + 2) / 3) + 1);
-            std::string out(size, '\0');
-            if (base64_encode(reinterpret_cast<const unsigned char*>(data.data()), static_cast<unsigned long>(data.size()), out.data(), &size) != CRYPT_OK)
-                throw Error("could not encode collision buffer");
-            out.resize(size);
-            return out;
-        }
-
         // accessor(): one GLTF accessor's elements as doubles
         std::vector<std::vector<double>> Accessor(const Json& data, const std::vector<std::string>& buffers, const size_t index)
         {
@@ -217,7 +196,7 @@ namespace w2b::models
             for (const auto& buffer : data["buffers"])
             {
                 const auto uri = buffer["uri"].get<std::string>();
-                buffers.push_back(uri.rfind("data:", 0) == 0 ? Base64Decode(std::string_view(uri).substr(uri.find(',') + 1)) : Bytes(path.parent_path() / files::FromUtf8(uri)));
+                buffers.push_back(uri.rfind("data:", 0) == 0 ? encoding::Base64Decode(std::string_view(uri).substr(uri.find(',') + 1)) : Bytes(path.parent_path() / files::FromUtf8(uri)));
             }
             // exported mesh vertices are in bind pose; reject mesh-node transforms
             for (const auto& node : data.value("nodes", Json::array()))
@@ -339,7 +318,7 @@ namespace w2b::models
                             {"scenes", Json::array({Json{{"nodes", Json::array({0})}}})},
                             {"nodes", Json::array({Json{{"mesh", 0}}})},
                             {"materials", Json::array({Json{{"name", material}}})},
-                            {"buffers", Json::array({Json{{"byteLength", blob.size()}, {"uri", "data:application/octet-stream;base64," + Base64Encode(blob)}}})},
+                            {"buffers", Json::array({Json{{"byteLength", blob.size()}, {"uri", "data:application/octet-stream;base64," + encoding::Base64Encode(blob)}}})},
                             {"bufferViews", views},
                             {"accessors", Json::array({Json{{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}, {"min", mins}, {"max", maxs}},
                                                        Json{{"bufferView", 1}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}},

@@ -215,4 +215,54 @@ namespace w2b::encoding
         }
         return out;
     }
+
+    namespace
+    {
+        constexpr std::string_view base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+        unsigned Base64Value(char c)
+        {
+            const auto at = base64Alphabet.find(c);
+            if (at == std::string_view::npos)
+                throw DecodeError("invalid base64 character");
+            return static_cast<unsigned>(at);
+        }
+    }
+
+    std::string Base64Encode(std::string_view bytes)
+    {
+        std::string out;
+        out.reserve((bytes.size() + 2) / 3 * 4);
+        for (std::size_t i = 0; i < bytes.size(); i += 3)
+        {
+            const auto byte = [&](std::size_t k) { return i + k < bytes.size() ? static_cast<unsigned char>(bytes[i + k]) : 0u; };
+            const unsigned group = byte(0) << 16 | byte(1) << 8 | byte(2);
+            out += base64Alphabet[group >> 18 & 63];
+            out += base64Alphabet[group >> 12 & 63];
+            out += i + 1 < bytes.size() ? base64Alphabet[group >> 6 & 63] : '=';
+            out += i + 2 < bytes.size() ? base64Alphabet[group & 63] : '=';
+        }
+        return out;
+    }
+
+    std::string Base64Decode(std::string_view text)
+    {
+        if (text.size() % 4)
+            throw DecodeError("base64 length is not a multiple of 4");
+        std::string out;
+        out.reserve(text.size() / 4 * 3);
+        for (std::size_t i = 0; i < text.size(); i += 4)
+        {
+            const auto padding = (text[i + 3] == '=') + (text[i + 2] == '=');
+            unsigned group = Base64Value(text[i]) << 18 | Base64Value(text[i + 1]) << 12;
+            group |= padding < 2 ? Base64Value(text[i + 2]) << 6 : 0;
+            group |= padding < 1 ? Base64Value(text[i + 3]) : 0;
+            out += static_cast<char>(group >> 16);
+            if (padding < 2)
+                out += static_cast<char>(group >> 8 & 0xff);
+            if (padding < 1)
+                out += static_cast<char>(group & 0xff);
+        }
+        return out;
+    }
 } // namespace w2b::encoding

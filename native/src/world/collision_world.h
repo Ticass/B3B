@@ -91,7 +91,8 @@ namespace w2b::world
     {
         std::string name;
         std::vector<ClipPoint> vertices;
-        std::vector<std::uint16_t> indices;
+        // 32-bit: BO3 collision reaches past 65536 vertices (zm_zod: 191141); WaW and BO1 dumps store 16-bit
+        std::vector<std::uint32_t> indices;
         std::vector<ClipMaterial> materials;
         std::vector<ClipBrush> brushes;
         std::vector<ClipModel> models;
@@ -106,5 +107,11 @@ namespace w2b::world
         std::optional<std::vector<TerrainRoot>> modelRoots;
     };
 
+    // version 10: 32-bit triangle indices; 2-9 (the T4/T5 unlinker dumps) store them 16-bit
+    inline constexpr std::uint32_t collisionWorldVersion = 10;
+
     CollisionWorld ReadCollisionWorld(const std::filesystem::path& path);
+
+    // writes every field ReadCollisionWorld reads, at collisionWorldVersion
+    void WriteCollisionWorld(const std::filesystem::path& path, const CollisionWorld& world);
 }

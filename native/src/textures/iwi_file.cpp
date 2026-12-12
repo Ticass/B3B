@@ -56,6 +56,42 @@ namespace w2b::textures
         return result;
     }
 
+    std::string BlockCompressedDds(unsigned format, unsigned width, unsigned height, const std::vector<std::string>& levels)
+    {
+        unsigned fourcc = 0;
+        switch (static_cast<Format>(format))
+        {
+        case Format::dxt1: fourcc = 0x31545844; break; // "DXT1"
+        case Format::dxt5: fourcc = 0x35545844; break; // "DXT5"
+        case Format::dxn: fourcc = 0x32495441; break;  // "ATI2", read as DXN by ReadDds
+        default: throw TextureError("BlockCompressedDds: DXT1, DXT5 or DXN only");
+        }
+        if (levels.empty())
+            throw TextureError("BlockCompressedDds: no mip levels");
+        const auto mips = static_cast<unsigned>(levels.size());
+        auto result = PackDdsHeader({0xa1007, width, height, static_cast<unsigned>(levels[0].size()), mips, mips > 1 ? 0x401008u : 0x1000u, 0, {4, fourcc}});
+        for (const auto& level : levels)
+            result.append(level);
+        return result;
+    }
+
+    std::string RgbaDds(unsigned width, unsigned height, const std::vector<std::vector<std::uint8_t>>& levels)
+    {
+        if (levels.empty())
+            throw TextureError("RgbaDds: no mip levels");
+        const auto mips = static_cast<unsigned>(levels.size());
+        // D3DFMT_A8R8G8B8: B, G, R, A in memory
+        auto result = PackDdsHeader({0x2100f, width, height, width * 4u, mips, mips > 1 ? 0x401008u : 0x1000u, 0,
+                                     {0x41, 0, 32, 0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000}});
+        for (const auto& level : levels)
+            for (std::size_t i = 0; i + 3 < level.size(); i += 4)
+            {
+                const char pixel[4] = {static_cast<char>(level[i + 2]), static_cast<char>(level[i + 1]), static_cast<char>(level[i]), static_cast<char>(level[i + 3])};
+                result.append(pixel, 4);
+            }
+        return result;
+    }
+
     std::optional<std::string> CompressedIwiToDds(std::string_view blob)
     {
         const auto header = ReadIwiFile(blob);

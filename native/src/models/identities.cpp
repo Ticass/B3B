@@ -66,22 +66,63 @@ namespace w2b::models
             }
         }
 
-        std::string ModelTable(const ModelNames& renamed)
+        // T6 scripts address their names with 16-bit offsets: a part keeps its names under this, leaving room for
+        // the names the script needs besides them
+        constexpr std::size_t PartNameBytes = 48 * 1024;
+        constexpr std::string_view PartScript = "maps/mp/waw/_waw2bo2_models_";
+
+        std::string TableEntry(const std::string& name, const std::string& target)
         {
-            std::string script = "// Source model identities; engine assets keep their own names.\ntable()\n{\n    models = [];\n";
+            // Split the first character so a later rewrite cannot match a
+            // complete old model name, including UTF-8 names.
+            std::size_t split = name.empty() ? 0 : 1;
+            while (split < name.size() && (static_cast<unsigned char>(name[split]) & 0xc0) == 0x80)
+                ++split;
+            // Every name is stored once: a table of both names passes 64 KiB on large maps (Nightclub, 1200 models).
+            std::string entry = "    m = \"" + name.substr(0, split) + "\" + \"" + name.substr(split) + "\";\n    models[m] = ";
+            return entry + (target == std::string(Prefix) + name ? "\"" + std::string(Prefix) + "\" + m;\n" : "\"" + target + "\";\n");
+        }
+
+        // the bytes an entry adds to its part's names: the name's tail, and a target that is not the prefixed name
+        std::size_t EntryNameBytes(const std::string& name, const std::string& target)
+        {
+            return name.size() + 1 + (target == std::string(Prefix) + name ? 0 : target.size() + 1);
+        }
+
+        // add( models ) parts of at most PartNameBytes of names each, filled in order
+        std::vector<std::string> TableParts(const ModelNames& renamed)
+        {
+            std::vector<std::string> parts;
+            std::size_t bytes = PartNameBytes;
             for (const auto& [name, target] : renamed)
             {
-                // Split the first character so a later rewrite cannot match a
-                // complete old model name, including UTF-8 names.
-                std::size_t split = name.empty() ? 0 : 1;
-                while (split < name.size() && (static_cast<unsigned char>(name[split]) & 0xc0) == 0x80)
-                    ++split;
-                // Every name is stored once: T6 scripts address names with 16-bit offsets, and a table of both names
-                // passes 64 KiB on large maps (Nightclub, 1200 models).
-                script += "    m = \"" + name.substr(0, split) + "\" + \"" + name.substr(split) + "\";\n    models[m] = ";
-                script += target == std::string(Prefix) + name ? "\"" + std::string(Prefix) + "\" + m;\n" : "\"" + target + "\";\n";
+                const auto entryBytes = EntryNameBytes(name, target);
+                if (bytes + entryBytes > PartNameBytes)
+                    parts.emplace_back("// Source model identities, part of maps\\mp\\waw\\_waw2bo2_models::table().\nadd( models )\n{\n"), bytes = 0;
+                parts.back() += TableEntry(name, target);
+                bytes += entryBytes;
             }
+            for (auto& part : parts)
+                part += "    return models;\n}\n";
+            return parts;
+        }
+
+        // table() chains the parts: one script of every name passes T6's 64 KiB name window once a map places
+        // a few thousand models (Shadows of Evil, 2404)
+        std::string ModelTable(std::size_t parts)
+        {
+            std::string script = "// Source model identities; engine assets keep their own names.\ntable()\n{\n    models = [];\n";
+            for (std::size_t i = 1; i <= parts; ++i)
+                script += "    models = maps\\mp\\waw\\_waw2bo2_models_" + std::to_string(i) + "::add( models );\n";
             return script + "    return models;\n}\n";
+        }
+
+        void WriteModelTable(const Path& project, const ModelNames& renamed)
+        {
+            const auto parts = TableParts(renamed);
+            for (std::size_t i = 0; i < parts.size(); ++i)
+                files::WriteText(project / files::FromUtf8(std::string(PartScript) + std::to_string(i + 1) + ".gsc"), parts[i]);
+            ReplaceStagedText(project / "maps/mp/waw/_waw2bo2_models.gsc", ModelTable(parts.size()));
         }
     }
 
@@ -132,7 +173,7 @@ namespace w2b::models
                 text = gsc::port::Replace(std::move(text), '"' + old + '"', '"' + value + '"');
             ReplaceStagedText(path, text);
         }
-        ReplaceStagedText(project / "maps/mp/waw/_waw2bo2_models.gsc", ModelTable(names));
+        WriteModelTable(project, names);
         return result;
     }
 }

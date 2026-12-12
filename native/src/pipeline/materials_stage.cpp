@@ -133,6 +133,7 @@ namespace w2b::pipeline
             bool lightShadows = true, layered = false;
             std::set<std::string> native, nativeFallbacks;
             std::map<std::string, fs::path> fallbacks;
+            std::map<std::string, std::map<std::string, fs::path>> sourceImages;
             std::optional<std::string> specularMap; // every material's, as r_specularMap
         };
 
@@ -278,6 +279,17 @@ namespace w2b::pipeline
             return result;
         }
 
+        // the source game's image for the slot of a BO2 equivalent material: the dump read the material's
+        // own images, so they replace the equivalent's (its technique set stays BO2's)
+        const fs::path* SourceImage(const Context& c, const std::string& material, const materials::T6Texture& texture)
+        {
+            const auto images = c.sourceImages.find(material);
+            if (images == c.sourceImages.end() || !texture.name)
+                return nullptr;
+            const auto image = images->second.find(*texture.name);
+            return image == images->second.end() ? nullptr : &image->second;
+        }
+
         Result StageNative(const Context& c, const std::string& name)
         {
             // the BO2 equivalent of a material absent from the whole WaW lookup
@@ -307,6 +319,16 @@ namespace w2b::pipeline
                     if (image.empty() || StartsWith(image, "$"))
                     {
                         texture.image = StartsWith(image, "$") ? "," + image : image;
+                        continue;
+                    }
+                    if (const auto* source = SourceImage(c, name, texture))
+                    {
+                        const auto output = c.imagePrefix + files::Utf8(source->stem());
+                        const auto dst = c.projectRoot / assets::ImagePath(output, ".iwi");
+                        fs::create_directories(dst.parent_path());
+                        textures::ConvertFile(*source, dst);
+                        texture.image = output;
+                        result.images.push_back(Json{{"name", output}, {"source", Str(*source)}, {"source_kind", "source"}});
                         continue;
                     }
                     const auto output = (c.imagePrefix.empty() ? std::string("waw_image/") : c.imagePrefix) + "bo2_fallback/" + image;
@@ -342,7 +364,9 @@ namespace w2b::pipeline
             const auto dst = c.projectRoot / outRel;
             fs::create_directories(dst.parent_path());
             files::WriteText(dst, materials::T6MaterialText(out));
-            const std::string why = "original material absent from WaW lookup";
+            const std::string why = c.sourceImages.contains(name)
+                                        ? "the source material's technique is not converted: its own colour and normal images on the BO2 equivalent's technique set"
+                                        : "original material absent from WaW lookup";
             entry.t4Techset = std::optional<std::string>();
             entry.t6Techset = out.techniqueSet;
             entry.nativeEquivalent = Str(nativePath);
@@ -369,6 +393,7 @@ namespace w2b::pipeline
         c.layered = request.layeredVertexData;
         c.fallbacks = request.nativeFallbacks;
         c.rename = request.rename;
+        c.sourceImages = request.sourceImages;
         c.specularMap = ScriptSpecularMap(c.projectRoot);
         std::vector<std::string> names(request.names.begin(), request.names.end());
         std::sort(names.begin(), names.end());

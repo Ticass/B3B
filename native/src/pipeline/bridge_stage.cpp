@@ -13,6 +13,8 @@
 #include "core/source_game.h"
 #include "core/zip.h"
 #include "materials/t6_material.h"
+#include "core/asset_paths.h"
+#include "core/text.h"
 #include "core/timeline.h"
 #include "effects_stage.h"
 #include "impact_table.h"
@@ -34,6 +36,7 @@
 #include "textures/stage.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -138,6 +141,89 @@ namespace w2b::pipeline
         fs::path Sibling(const fs::path& file, std::string_view suffix, const std::string& extension)
         {
             return file.parent_path() / files::FromUtf8(StemWithout(file, suffix) + extension);
+        }
+
+        // A lit BO2 world material for source materials the dump names but did not read (BO3's world,
+        // t7/dump.cpp UnreadMaterials): unlike a WaW reference no zone defines, these exist in the
+        // source game, so the undrawn $default copy would hide the whole world. The stand-in draws
+        // as the source does: BO3 names each technique set after its shader template
+        // ("wc/lit_decal_reveal#882572b8"), whose words say how the surface blends
+        enum class SurfaceDraw { opaque, alphaTest, blend };
+
+        struct DrawFallback
+        {
+            SurfaceDraw draw;
+            std::string_view material; // BO2 stock, colorMap and normalMap only
+            std::string_view why;
+        };
+
+        // the template words that make a BO3 surface blend or cut out, and each draw's BO2 stand-in
+        constexpr std::array<std::pair<std::string_view, SurfaceDraw>, 3> templateDraws{{
+            {"decal", SurfaceDraw::blend}, {"transparent", SurfaceDraw::blend}, {"alphatest", SurfaceDraw::alphaTest}}};
+        constexpr std::array<DrawFallback, 3> drawFallbacks{{
+            {SurfaceDraw::opaque, "wpc/concrete_exposed", "opaque (wpc_lit_sm_r0c0n0x0)"},
+            {SurfaceDraw::alphaTest, "wpc/berlin_office_carpet_torn_trim", "alpha tested GE128 (wpc_lit_sm_t0c0n0)"},
+            {SurfaceDraw::blend, "wpc/decal_grunge_paper_debris", "blended decal, sort 12 (wpc_lit_sm_b0c0n0); transparent surfaces draw as decals"}}};
+
+        // "wc/lit_decal_reveal#882572b8" -> blend
+        SurfaceDraw DrawOfTemplate(std::string_view techniqueSet)
+        {
+            const auto name = techniqueSet.substr(techniqueSet.find('/') + 1, techniqueSet.find('#') - techniqueSet.find('/') - 1);
+            for (const auto word : util::Split(name, "_"))
+                for (const auto& [templateWord, draw] : templateDraws)
+                    if (word == templateWord)
+                        return draw;
+            return SurfaceDraw::opaque;
+        }
+
+        // t7/dump.cpp's <map>.material_techsets.txt: "<material> <BO3 technique set>"
+        std::map<std::string, SurfaceDraw> SourceMaterialDraws(const fs::path& gfx)
+        {
+            std::map<std::string, SurfaceDraw> draws;
+            const auto list = Sibling(gfx, ".gfx.bin", ".material_techsets.txt");
+            if (!fs::exists(list))
+                return draws;
+            for (const auto line : util::Split(files::ReadText(list), "\n"))
+                if (const auto fields = util::Split(line, " "); fields.size() == 2)
+                    draws.emplace(std::string(fields[0]), DrawOfTemplate(fields[1]));
+            return draws;
+        }
+
+        std::set<std::string> UnreadMaterials(const fs::path& gfx)
+        {
+            std::set<std::string> names;
+            const auto list = Sibling(gfx, ".gfx.bin", ".unread_materials.txt");
+            if (!fs::exists(list))
+                return names;
+            for (const auto line : util::Split(files::ReadText(list), "\n"))
+                if (!line.empty())
+                    names.emplace(line);
+            return names;
+        }
+
+        // t7/dump.cpp's <map>.material_images.txt: "<material> <T6 sampler> <image>", each image a DDS under the map's images/
+        std::map<std::string, std::map<std::string, fs::path>> SourceMaterialImages(const fs::path& gfx, const std::vector<fs::path>& roots, BridgeReport& report)
+        {
+            std::map<std::string, std::map<std::string, fs::path>> images;
+            const auto list = Sibling(gfx, ".gfx.bin", ".material_images.txt");
+            if (!fs::exists(list))
+                return images;
+            for (const auto line : util::Split(files::ReadText(list), "\n"))
+            {
+                const auto fields = util::Split(line, " ");
+                if (fields.size() != 3)
+                    continue;
+                const auto relative = assets::ImagePath(std::string(fields[2]), ".dds");
+                const auto root = std::ranges::find_if(roots, [&](const fs::path& folder) { return fs::exists(folder / relative); });
+                if (root == roots.end())
+                {
+                    report.Warn("WAW_ASSET_ABSENT image " + std::string(fields[2]) + " (" + std::string(fields[0]) + " " + std::string(fields[1]) +
+                                "): the dump lists it but wrote no images/" + std::string(fields[2]) + ".dds");
+                    continue;
+                }
+                images[std::string(fields[0])][std::string(fields[1])] = *root / relative;
+            }
+            return images;
         }
 
         // native_tree_xanims: the animation names of a native T6 animtree (leaves, not groups)
@@ -263,6 +349,7 @@ namespace w2b::pipeline
                 Names used; // technique sets
             };
             StagedMaterials StageAllMaterials();
+            void AddUnreadMaterialFallbacks(const Names& names);
             void StageLightmaps(const Names& wawMaterials);
             std::vector<std::string> StageSkyAndImages(Names& used);
             void Tail(TailScripts scripts, std::vector<std::string> images, const Json& hudMaterials, const Names& zoneModels);
@@ -301,6 +388,7 @@ namespace w2b::pipeline
             Effects effects_;
             Names resolved_, modelMaterials_;
             std::map<std::string, fs::path> nativeFallbacks_;
+            std::map<std::string, std::map<std::string, fs::path>> sourceImages_; // material -> T6 sampler -> source DDS
         };
 
         void BridgeStage::OpenSources()
@@ -727,6 +815,7 @@ namespace w2b::pipeline
             auto* stock = stock_ ? &*stock_ : nullptr;
             nativeFallbacks_ = bridge::RecoverMaterialSources(report_, Union(names, weaponMaterials), roots_, stock, source_ ? &*source_ : nullptr,
                                                               o_.stockMaterials, o_.bo2);
+            AddUnreadMaterialFallbacks(names);
             if (o_.techsetDump)
                 report_.content["source_impact_materials"] =
                     bridge::StageImpactMaterials(projectRoot_, roots_, *o_.techsetDump, stock, *recovery_, recovered_, layeredVertexData_);
@@ -738,6 +827,7 @@ namespace w2b::pipeline
             options.lightShadows = !fs::exists(primaryLights) || shadowLights_;
             options.layeredVertexData = layeredVertexData_;
             options.nativeFallbacks = nativeFallbacks_;
+            options.sourceImages = sourceImages_;
             auto used = bridge::StageMaterials(report_, names, roots_, o_.stockMaterials, projectRoot_, o_.techsetDump, options);
             used = Union(used, effects_.techsets);
             Names hudImages;
@@ -749,6 +839,33 @@ namespace w2b::pipeline
             if (!hudImages.empty())
                 bridge::WriteImageStreaming(projectRoot_, hudImages, true);
             return {hudList, std::move(used)};
+        }
+
+        // StageMaterials draws a fallback only for a material no source zone defines
+        void BridgeStage::AddUnreadMaterialFallbacks(const Names& names)
+        {
+            const auto unread = UnreadMaterials(o_.gfx);
+            if (unread.empty())
+                return;
+            for (const auto& fallback : drawFallbacks)
+                if (!fs::exists(o_.stockMaterials / files::FromUtf8(std::string(fallback.material) + ".json")))
+                    throw StepError("StageError", "unread source materials: BO2 fallback " + std::string(fallback.material) + " missing");
+            const auto draws = SourceMaterialDraws(o_.gfx);
+            std::map<SurfaceDraw, std::size_t> counts;
+            for (const auto& name : names)
+            {
+                if (!unread.contains(name) || nativeFallbacks_.contains(name))
+                    continue;
+                const auto draw = draws.contains(name) ? draws.at(name) : SurfaceDraw::opaque;
+                const auto& fallback = *std::ranges::find(drawFallbacks, draw, &DrawFallback::draw);
+                nativeFallbacks_.emplace(name, o_.stockMaterials / files::FromUtf8(std::string(fallback.material) + ".json"));
+                ++counts[draw];
+            }
+            sourceImages_ = SourceMaterialImages(o_.gfx, mapRoots_, report_);
+            for (const auto& fallback : drawFallbacks)
+                report_.Warn("BO2_FALLBACK material " + std::to_string(counts[fallback.draw]) + " source world materials -> " + std::string(fallback.material) +
+                             ": " + std::string(fallback.why) + "; the source technique is not converted, its colour/normal images are kept");
+            report_.Warn("BO2_FALLBACK material " + std::to_string(sourceImages_.size()) + " of them carry their own colour/normal images");
         }
 
         // lightmaps.stage: a shared dual-encoding image for every lightmap page
@@ -765,7 +882,8 @@ namespace w2b::pipeline
                     page.materials.insert(surface.material);
                 }
                 const char* diagnostic = std::getenv("WAW2BO2_DIAG_PAGEID");
-                textures::LightmapRequest request{projectRoot_, ImageFolders(roots_), {wawMaterials.begin(), wawMaterials.end()}, {},
+                // lightmap pages are the map's own: stock zones extracted for scripts (roots_) carry other maps' pages
+                textures::LightmapRequest request{projectRoot_, ImageFolders(mapRoots_), {wawMaterials.begin(), wawMaterials.end()}, {},
                                                   diagnostic && *diagnostic, bridge::WorkerCount(61, true)};
                 for (auto& [_, page] : pages)
                     request.surfacePages.push_back(std::move(page));
@@ -783,7 +901,12 @@ namespace w2b::pipeline
         std::vector<std::string> BridgeStage::StageSkyAndImages(Names& used)
         {
             std::optional<std::string> skyTechset, skyImage = skyImage_;
-            const auto sourceSky = SourceSkyModel(entitiesSource_);
+            auto sourceSky = SourceSkyModel(entitiesSource_);
+            if (sourceSky && !std::ranges::any_of(roots_, [&](const fs::path& root) { return mod::IsFile(root / "xmodel" / files::FromUtf8(*sourceSky + ".json")); }))
+            {
+                report_.Warn("BO2_FALLBACK sky " + *sourceSky + " -> BO2 template dome: the worldspawn's sky model is in no source zone");
+                sourceSky.reset();
+            }
             if (sourceSky && o_.bo2 && o_.techsetDump)
             {
                 const auto sky = StageSourceSkybox({o_.project, projectRoot_, roots_, *sourceSky, *o_.techsetDump, *o_.bo2});

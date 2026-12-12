@@ -26,6 +26,8 @@ namespace w2b::pipeline
         bool lightShadows = true, layeredVertexData = false;
         std::map<std::string, std::filesystem::path> nativeFallbacks; // material -> BO2 equivalent
         std::map<std::string, std::string> rename;                    // source material -> staged name
+        // material -> T6 sampler (colorMap, normalMap) -> the source game's image (DDS), in place of the BO2 equivalent's
+        std::map<std::string, std::map<std::string, std::filesystem::path>> sourceImages;
     };
 
     // one material's outcome, in name order

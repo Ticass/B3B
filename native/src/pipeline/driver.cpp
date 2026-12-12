@@ -464,7 +464,10 @@ namespace w2b::pipeline
                     timeline::Span span("4 bridge-link");
                     SetStep("bridge-link");
                     const auto log = stage / l::Path(project + "_bridge.log");
-                    if (const int code = BridgeLink(stage, project, linker, &stock, &log))
+                    // the map zone's XModels share T6's pool with mod.ff's, so the pool is fitted once build-mod wrote it
+                    join();
+                    const XModelPoolZones pool{bo2, mod / "out/mod.ff"};
+                    if (const int code = BridgeLink(stage, project, linker, &stock, &log, &pool))
                         throw StepError("RuntimeError", "bridge-link failed (" + std::to_string(code) + ")");
                 }
                 Say("== 6. auditing built material arguments");

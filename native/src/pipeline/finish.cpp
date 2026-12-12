@@ -13,6 +13,7 @@
 #include "gsc/port/generators.h"
 #include "gsc/port/staging.h"
 #include "launcher/diagnostics.h"
+#include "pipeline/xmodel_budget.h"
 
 #include <windows.h>
 
@@ -433,12 +434,20 @@ namespace w2b::pipeline
                 "--output-folder", Str(stage / "zone_out" / files::FromUtf8(project)), project};
     }
 
-    int BridgeLink(const fs::path& stageArg, const std::string& project, const fs::path& linkerArg, const fs::path* techsetArg, const fs::path* logArg)
+    int BridgeLink(const fs::path& stageArg, const std::string& project, const fs::path& linkerArg, const fs::path* techsetArg, const fs::path* logArg,
+                   const XModelPoolZones* pool)
     {
         const auto stage = Resolve(stageArg);
         const auto techset = techsetArg ? std::optional<fs::path>(Resolve(*techsetArg)) : std::nullopt;
         const auto command = LinkerCommand(Resolve(linkerArg), stage, project, techset ? &*techset : nullptr);
         const auto logPath = logArg ? *logArg : stage / files::FromUtf8(project + "_bridge.log");
+        if (pool)
+        {
+            const XModelBudgetInput budget{stage / "zone_raw" / files::FromUtf8(project), stage / "zone_source" / files::FromUtf8(project + ".zone"),
+                                           Resolve(linkerArg).parent_path() / "Unlinker.exe", Resolve(pool->bo2), Resolve(pool->modZone)};
+            for (const auto& line : FitXModelPool(budget))
+                std::printf("warning: %s\n", line.c_str());
+        }
         std::printf("%s\n", QuotedJoin(command).c_str());
         std::fflush(stdout);
         // KNOWN ISSUE: the bridge linker crashes nondeterministically (access

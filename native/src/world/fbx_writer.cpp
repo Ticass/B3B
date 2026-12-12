@@ -180,7 +180,7 @@ GlobalSettings: {
 
     void WriteCollisionFbx(std::ostream& out, const CollisionWorld& world, const CollisionPlan& plan)
     {
-        std::unordered_map<std::uint16_t, int> used;
+        std::unordered_map<std::uint32_t, int> used;
         std::vector<double> positions;
         std::vector<int> polygons, polygonSlots;
         for (std::size_t triangle = 0; triangle < plan.triangleSlots.size(); ++triangle)

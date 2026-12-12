@@ -19,10 +19,12 @@
 #include "pipeline/driver.h"
 #include "pipeline/finish.h"
 #include "pipeline/modzone.h"
+#include "t7/dump.h"
 #include "textures/stage.h"
 #include "world/collision_stage.h"
 #include "world/fbx_stage.h"
 #include "world/inspect.h"
+#include "world/terrain_ownership.h"
 #include "world/vertices.h"
 
 #include <windows.h>
@@ -69,6 +71,7 @@ namespace
                    "       waw2bo2n waw-tables <zone.ff> <output.json>\n"
                    "       waw2bo2n oat-check-materials <zone.ff> <dump root> [search paths...]\n"
                    "       waw2bo2n audit-zone | audit-material-args <arguments>\n"
+                   "       waw2bo2n t7-dump <output folder>   (the map loaded in a running Black Ops III)\n"
                    "       waw2bo2n inspect | world-inspect <render-world> <clip-world>\n"
                    "       waw2bo2n world-vertices <world> <byte-offset> <count> <legacy|compensated>\n"
                    "       waw2bo2n world-fbx <render-world> <output.fbx> [--surface-limit <count>]\n"
@@ -491,17 +494,20 @@ namespace
 
     int BridgeLinkCommand(const Arguments& args)
     {
-        const auto p = Parse(args, {"--linker", "--techset-dump", "--log"});
-        if (!p || p->positional.size() != 2 || !p->Option("--linker"))
+        const auto p = Parse(args, {"--linker", "--techset-dump", "--log", "--bo2", "--mod-zone"});
+        if (!p || p->positional.size() != 2 || !p->Option("--linker") || (p->Option("--bo2") == nullptr) != (p->Option("--mod-zone") == nullptr))
             return Usage();
         return Step([&] {
             std::optional<std::filesystem::path> techset, log;
+            std::optional<w2b::pipeline::XModelPoolZones> pool;
             if (const auto* t = p->Option("--techset-dump"))
                 techset = w2b::files::FromUtf8(*t);
             if (const auto* l = p->Option("--log"))
                 log = w2b::files::FromUtf8(*l);
+            if (const auto* bo2 = p->Option("--bo2"))
+                pool = w2b::pipeline::XModelPoolZones{w2b::files::FromUtf8(*bo2), w2b::files::FromUtf8(*p->Option("--mod-zone"))};
             return w2b::pipeline::BridgeLink(w2b::files::FromUtf8(p->positional[0]), p->positional[1], w2b::files::FromUtf8(*p->Option("--linker")),
-                                             techset ? &*techset : nullptr, log ? &*log : nullptr);
+                                             techset ? &*techset : nullptr, log ? &*log : nullptr, pool ? &*pool : nullptr);
         });
     }
 
@@ -614,11 +620,28 @@ namespace
         }},
         {"audit-zone", AuditZoneCommand},
         {"audit-material-args", AuditMaterialArgsCommand},
+        {"t7-dump", [](const Arguments& a)
+        {
+            if (a.size() != 1)
+                return Usage();
+            std::fputs(w2b::t7::DumpLoadedMap(w2b::files::FromUtf8(a[0])).c_str(), stdout);
+            return 0;
+        }},
         {"inspect", Inspect},
         {"world-inspect", Inspect},
         {"world-vertices", [](const Arguments& a) { return a.size() == 4 ? WorldVertices(a) : Usage(); }},
         {"world-fbx", WorldFbx},
         {"collision-fbx", CollisionFbx},
+        {"collision-drop-shared-terrain", [](const Arguments& a)
+         {
+             if (a.size() != 1)
+                 return Usage();
+             const auto path = w2b::files::FromUtf8(a[0]);
+             auto clip = w2b::world::ReadCollisionWorld(path);
+             std::printf("dropped %zu shared submodel terrain roots\n", w2b::world::DropSharedTerrainRoots(clip));
+             w2b::world::WriteCollisionWorld(path, clip);
+             return 0;
+         }},
         {"collision-mesh", [](const Arguments& a)
         {
             if (a.size() != 2 && (a.size() != 3 || a[2] != "--records"))
